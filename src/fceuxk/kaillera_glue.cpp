@@ -178,7 +178,8 @@ void AfterStateLoad(bool ok, void *)
 		return;
 	}
 	std::vector<uint8_t> state;
-	if (!FK_SessionCaptureState(state) || !sync.SendState(state))
+	// Smallest compression: every byte costs a Kaillera tick (205 ticks per KB).
+	if (!FK_SessionCaptureState(state, 9) || !sync.SendState(state))
 		sync.End("Could not send the loaded savestate to the other players.");
 }
 

@@ -645,7 +645,7 @@ bool ValidStateBody(const uint8_t *body, size_t size)
 }
 }
 
-bool FK_SessionCaptureState(std::vector<uint8_t> &out)
+bool FK_SessionCaptureState(std::vector<uint8_t> &out, int level)
 {
 	out.clear();
 	if (!GameInfo)
@@ -656,7 +656,7 @@ bool FK_SessionCaptureState(std::vector<uint8_t> &out)
 		MovieHidden hidden;
 		const bool savedCompress = compressSavestates;
 		compressSavestates = true;
-		ok = FCEUSS_SaveMS(&ms, Z_BEST_SPEED);
+		ok = FCEUSS_SaveMS(&ms, level >= Z_BEST_SPEED && level <= Z_BEST_COMPRESSION ? level : Z_BEST_SPEED);
 		compressSavestates = savedCompress;
 	}
 	if (!ok || ms.size() == 0 || ms.size() > FK_STATE_SIZE_LIMIT)
