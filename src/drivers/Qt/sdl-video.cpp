@@ -38,6 +38,7 @@
 #include "Qt/AviRecord.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleWindow.h"
+#include "../../fceuxk/session.h"
 
 #ifdef CREATE_AVI
 #include "../videolog/nesvideos-piece.h"
@@ -121,6 +122,12 @@ void FCEUD_VideoChanged(void)
 	if (FCEU_HardcoreActive())
 	{
 		// SDL.PAL is the saved preference, not the region enforced by hardcore.
+		return;
+	}
+	if (FK_SettingsLocked())
+	{
+		// FCEUXK: during an online session the region is player 1's (FK_SettingsApply), not
+		// SDL.PAL; PAL (set by the core from it) also drives the APU timing, so it is kept.
 		return;
 	}
 
