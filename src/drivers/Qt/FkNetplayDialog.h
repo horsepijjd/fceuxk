@@ -18,6 +18,9 @@ void FkQtOpenNetplayDialog(QWidget *parent);
 void FkQtOpenNetplayEncryptionDialog(QWidget *parent);
 void FkQtOpenNetplayAdvancedDialog(QWidget *parent);
 void FkQtOpenWaitingGamesDialog(QWidget *parent);
+// An fceuxk:// join link: opens Network Play in Join mode with the link's address and transport
+// filled in (the user presses Connect), or shows why the link is not valid.
+void FkQtOpenNetplayLink(QWidget *parent, const std::string &link);
 
 // A netglue event (FK_NetEventKind) posted by the listener in FkNetplay.cpp.
 void FkQtNetDialogEvent(int kind, const std::string &text);

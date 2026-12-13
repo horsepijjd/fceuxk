@@ -1122,6 +1122,33 @@ void FkQtOpenNetplayDialog(QWidget *parent)
 	RefreshAll();
 }
 
+void FkQtOpenNetplayLink(QWidget *parent, const std::string &link)
+{
+	std::string address, error;
+	Transport transport;
+	if (!ParseJoinLink(link, address, transport, error))
+	{
+		QMessageBox::warning(Owner(parent), QObject::tr("Network Play"), Q(error));
+		return;
+	}
+	FkQtOpenNetplayDialog(parent);
+	NetplayDialog *d = netDialog;
+	if (!d)
+		return;
+	if (FkQtNetActive())
+	{
+		d->status->setText(QObject::tr("Leave the current session before joining %1.").arg(Q(address)));
+		return;
+	}
+	d->joinRadio->setChecked(true);
+	d->address->setText(Q(address));
+	d->protocol->setCurrentIndex(transport == Transport::Udp ? 1 : 0);
+	d->showDelay(FkQtNetGetOptions().guestDelay);
+	RefreshAll();
+	d->status->setText(QObject::tr("Press Connect to join %1 (%2).").arg(Q(address),
+		transport == Transport::Udp ? QStringLiteral("UDP") : QStringLiteral("TCP")));
+}
+
 void FkQtOpenNetplayEncryptionDialog(QWidget *parent)
 {
 	if (!securityDialog)

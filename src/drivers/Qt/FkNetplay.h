@@ -55,6 +55,9 @@ void FkQtNetStoreOptions(void);
 
 // FkQtBuildNetplayMenu: connects Network Play..., Waiting Games... and Encryption...
 void FkQtNetInit(consoleWin_t *win);
+// fceuWrapperInit: the file argument is an fceuxk:// join link (true), which FkQtNetInit opens in
+// Network Play once the main window exists, instead of a ROM to load (false).
+bool FkQtNetSetStartupLink(const char *argument);
 
 // Emulator thread, emulator lock held (fceuWrapperUpdate): end requests, then FK_NetPoll.
 void FkQtNetEmuPoll(void);

@@ -248,6 +248,21 @@ late joins stays listed while it runs, with its player count, because ZBattle II
 with open seats. Encrypted games must
 use the TLS directory. The directory only accepts game ports from 1024 up.
 
+The session speaks ZBattle II's FCEUXK protocol (ZBattle II 0.2.0 or newer, `src/fceuxk.rs`,
+documented in its `DIRECTORY.md`), separate from VirtuaNES-K's verbs on the same ports:
+
+```text
+FKHOST1 <port> <limit> <tcp|udp> <encryption 0-2> <force 0|1> <fingerprint|-> <version> <hex title> <hex nick>
+  -> VERIFY <proof> (TCP) or VERIFY <proof> <cookie> (UDP), port check, then OK / ERR_PORT / ERR
+FKLIST1
+  -> GAME <address> <players> <limit> <tcp|udp> <encryption> <force> <fingerprint|-> <version> <hex title> <hex nick> ... END
+```
+
+Over a plain connection the host sends level 0 and no fingerprint, and the plain list holds only
+unencrypted games without fingerprints. The port check is `FKPROBE1\n` on a TCP connection to the
+game port or `FKPROBE1\t<cookie>\n` in a UDP datagram, answered with `FKPROOF1\t<proof>\n`.
+VirtuaNES-K's `VNPROBE` is not answered, so neither emulator can list the other's port.
+
 Listing:
 
 ```cpp
@@ -260,6 +275,11 @@ if (ListGames("zbattle.example", /*tls*/ true, games, error)) {
 
 Join a row with `Setup::address = game.address`, `transport = game.transport`, and
 `expectedFingerprint = game.fingerprint`.
+
+Join links: `IsJoinLink(text)` checks for the `fceuxk://` scheme, and
+`ParseJoinLink(link, address, transport, error)` accepts `fceuxk://host:port[/][?transport=udp|tcp]`
+(DNS name, IPv4 or bracketed IPv6 host; port 1024 to 65535) as used by ZBattle II's web listing.
+The Win32 and Qt front ends open Network Play in Join mode with the link's address and transport.
 
 ### Other helpers
 
@@ -304,8 +324,8 @@ Each connection starts with 12 bytes from the guest: `FCEUXKNP`, version `1`, pu
 Purposes: `0` plaintext lobby, `1` TLS lobby, `2` game connection (followed by a 32-byte token).
 The host answers with 12 bytes: `FCEUXKNP`, `1`, status, `0`, `0`. Statuses: `0` OK, `1` no TLS
 (continue in plaintext), `2` different version, `3` plaintext refused, `4` unknown token.
-On the game port the host also answers ZBattle II's `VNPROBE\n` (TCP) and
-`VNPROBE\t<cookie>\n` (UDP) checks, and replies to a VirtuaNES-K Hello with VirtuaNES-K's
+On the game port the host also answers ZBattle II's `FKPROBE1\n` (TCP) and
+`FKPROBE1\t<cookie>\n` (UDP) checks, and replies to a VirtuaNES-K Hello with VirtuaNES-K's
 "different version" Welcome. A guest that receives anything other than the magic reports that
 the host is not running FCEUXK netplay.
 

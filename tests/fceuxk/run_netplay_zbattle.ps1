@@ -7,15 +7,16 @@ temporary root.
 
 .DESCRIPTION
 Starts zbattle-ii.exe (-ZBattle) on 127.0.0.1 with a configuration in the scratch folder: native
-port 7846, HTTPS on -HttpsPort with virtuanes_tls_port 7847, and a server certificate for
+port 7846, HTTPS on -HttpsPort with virtuanes_tls_port 7847 (ZBattle II 0.2.0 or newer, which
+lists FCEUXK games with FKHOST1/FKLIST1), and a server certificate for
 127.0.0.1 from make_test_certs.ps1. The test root is added to the current user's trusted roots
 (temp_trust.ps1 answers the Windows confirmation) and removed at the end, also on failure.
 The hosts list their games through the self-test options (FCEUXK_NETTEST_DIRECTORY); the guests
 use Netplay > Waiting Games (Refresh, select a row, Join) and the netplay self-test runs the
-game (FCEUXK_NETTEST_BEGIN=ui). The script reads the directory itself (LISTUDP on 7846, LIST7
+game (FCEUXK_NETTEST_BEGIN=ui). The script reads the directory itself (FKLIST1 on 7846 and
 over TLS on 7847) to check what is published.
 Scenarios:
-  tcp        plain listing of a TCP game: the directory checks the port (VNPROBE), the row shows
+  tcp        plain listing of a TCP game: the directory checks the port (FKPROBE1), the row shows
              1/3, then 2/3 after a guest joined from the dialog, 3/3 after the second guest; the
              listing is removed when the game starts; the game runs in sync.
   udp        the same for a UDP game (UDP port check, "udp" rows, the dialog picks UDP).
@@ -28,6 +29,14 @@ Scenarios:
              certificate); joining the old row is refused because the fingerprint differs.
   chain      a host with a custom full chain issued by the trusted test root: the guest verifies
              it against the system roots and the name 127.0.0.1, so it gets no trust prompt.
+  coexist    an FCEUXK game and a VirtuaNES-K game (a scripted host using HOST4 and
+             VNPROBE/VNPROOF) are listed at once: FKLIST1 and the Waiting Games dialog show only
+             the FCEUXK game, LISTUDP/LIST3/LIST7 only the VirtuaNES-K game; neither host passes
+             the other's port check; the JSON API and the web page link both.
+  link       the UDP game's fceuxk:// link from the JSON API is opened through the handler that
+             scripts\register-links.ps1 registers (HKCU, removed afterwards; skipped if one
+             exists): Network Play opens in Join mode with the address and UDP, Connect joins and
+             the game runs in sync. A link with port 80 is refused with a message.
 Runs in Windows PowerShell 5.1 and PowerShell 7. Exit code 0 = passed.
 #>
 param(
@@ -70,18 +79,54 @@ function Get-Listing([bool]$tls) {
 			$ssl.AuthenticateAsClient('127.0.0.1')
 			$stream = $ssl
 		}
-		$verb = [Text.Encoding]::ASCII.GetBytes($(if ($tls) { "LIST7`n" } else { "LISTUDP`n" }))
+		$verb = [Text.Encoding]::ASCII.GetBytes("FKLIST1`n")
 		$stream.Write($verb, 0, $verb.Length); $stream.Flush()
 		$rows = Read-Lines $stream
 	} finally { $client.Close() }
-	# GAME addr players limit title nick [encryption force fingerprint] transport
+	# GAME addr players limit transport encryption force fingerprint version title nick
 	return @($rows | Where-Object { $_ -like "GAME`t*" } | ForEach-Object {
 		$f = $_ -split "`t"
-		$o = @{ Address = $f[1]; Players = [int]$f[2]; Limit = [int]$f[3]; Transport = $f[-1] }
-		if ($tls) { $o.Encryption = [int]$f[6]; $o.Fingerprint = $f[8] }
-		$o
+		@{ Address = $f[1]; Players = [int]$f[2]; Limit = [int]$f[3]; Transport = $f[4]; Encryption = [int]$f[5]
+		   Forced = $f[6] -eq '1'; Fingerprint = $f[7]; Version = $f[8]; Fields = $f.Count }
 	})
 }
+# One request to the directory (plain native port or TLS listener); returns the reply lines up to END.
+function Invoke-Directory([string]$line, [bool]$tls) {
+	$client = New-Object Net.Sockets.TcpClient
+	$client.Connect('127.0.0.1', $(if ($tls) { $TlsPort } else { $NativePort }))
+	try {
+		$stream = $client.GetStream()
+		if ($tls) {
+			$ssl = New-Object Net.Security.SslStream($stream, $false, { param($s, $c, $ch, $e) return $true })
+			$ssl.AuthenticateAsClient('127.0.0.1')
+			$stream = $ssl
+		}
+		$bytes = [Text.Encoding]::ASCII.GetBytes("$line`n")
+		$stream.Write($bytes, 0, $bytes.Length); $stream.Flush()
+		return (Read-Lines $stream)
+	} finally { $client.Close() }
+}
+function ConvertTo-Hex([string]$text) { -join ([Text.Encoding]::UTF8.GetBytes($text) | ForEach-Object { $_.ToString('x2') }) }
+# A line-based connection (VirtuaNES-K test host, directory registrations).
+function New-LineClient([string]$address, [int]$port) {
+	$client = New-Object Net.Sockets.TcpClient
+	$client.Connect($address, $port)
+	$stream = $client.GetStream()
+	$stream.ReadTimeout = 15000
+	$writer = New-Object IO.StreamWriter($stream, (New-Object Text.ASCIIEncoding))
+	$writer.NewLine = "`n"; $writer.AutoFlush = $true
+	return @{ Client = $client; Reader = (New-Object IO.StreamReader($stream, (New-Object Text.ASCIIEncoding))); Writer = $writer }
+}
+function Accept-Line($listener, [int]$ms = 10000) {
+	$end = [DateTime]::Now.AddMilliseconds($ms)
+	while (-not $listener.Pending()) { if ([DateTime]::Now -gt $end) { return $null }; Start-Sleep -Milliseconds 50 }
+	$c = $listener.AcceptTcpClient()
+	$s = $c.GetStream(); $s.ReadTimeout = 5000
+	$r = New-Object IO.StreamReader($s, (New-Object Text.ASCIIEncoding))
+	return @{ Client = $c; Stream = $s; Line = $r.ReadLine() }
+}
+# Enumerates JSON arrays (Windows PowerShell 5.1 returns them as one object).
+function Get-Json([string]$path) { (Invoke-RestMethod -Uri "http://127.0.0.1:$HttpPort$path" -TimeoutSec 5) | ForEach-Object { $_ } }
 function Find-Row([bool]$tls, [int]$port) { @(Get-Listing $tls | Where-Object { $_.Address -eq "127.0.0.1:$port" }) | Select-Object -First 1 }
 function Wait-Row([bool]$tls, [int]$port, [scriptblock]$cond, [int]$seconds = 20) {
 	$end = [DateTime]::Now.AddSeconds($seconds)
@@ -162,7 +207,7 @@ $certs = & (Join-Path $PSScriptRoot 'make_test_certs.ps1') -Dir $certDir
 $zdir = Join-Path $OutDir 'zbattle'
 $null = New-Item -ItemType Directory -Path $zdir
 $config = @{
-	netplay_host = '127.0.0.1'; netplay_port = $NativePort; web = $true; http = $true; zsnes = $false; virtuanes = $true; api = $true
+	netplay_host = '127.0.0.1'; netplay_port = $NativePort; web = $true; http = $true; zsnes = $false; virtuanes = $true; fceuxk = $true; api = $true
 	logging = @{ level = 'info'; console = $true; file = '' }
 	https = @{ port = $HttpsPort; certificate = $certs.Chain; key = $certs.LeafKey; virtuanes_tls_port = $TlsPort }
 }
@@ -181,7 +226,7 @@ try {
 	try { $null = Get-Listing $true; $tlsUp = $true } catch { Write-Host "  TLS listing: $_" }
 	Check $tlsUp "ZBattle II answers TLS on 127.0.0.1:$TlsPort"
 
-	$scenarios = @('tcp', 'udp', 'latejoin', 'tls', 'mismatch', 'chain')
+	$scenarios = @('tcp', 'udp', 'latejoin', 'tls', 'mismatch', 'chain', 'coexist', 'link')
 	$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 	if ($Only.Count) { $scenarios = @($scenarios | Where-Object { $Only -contains $_ }) }
 	foreach ($s in $scenarios) {
@@ -290,6 +335,137 @@ try {
 				$logs = Check-Sync @($h, $g) 'game with the custom chain ran in sync'
 				$fp = (@($logs[1].Info | ForEach-Object { if ($_ -match 'fingerprint=(\S+)') { $Matches[1] } }) | Select-Object -Last 1)
 				Check ($logs[1].Trust.Count -eq 0 -and $fp -eq $certs.LeafFingerprint) "the guest verified the chain through the trusted root: no trust prompt (fingerprint $fp)"
+			}
+			'coexist' {
+				$vnPort = $GamePort + 10
+				$h = Start-Host (Join-Path $dir 'host') @{ FCEUXK_NETTEST_DIRECTORY = "127.0.0.1:$NativePort"; FCEUXK_NETTEST_TIMEOUT = 90 }
+				$null = Wait-FkLog $h.Log 'directory=Listed' 20000
+				# A VirtuaNES-K host with VirtuaNES-K's verbs and port check (HOST4, VNPROBE/VNPROOF).
+				$vnListener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $vnPort)
+				$vnListener.Start()
+				$vn = New-LineClient '127.0.0.1' $NativePort
+				$extra = @()
+				try {
+					$vn.Writer.WriteLine("HOST4`t$vnPort`t2`t$(ConvertTo-Hex 'VirtuaNES Game')`t$(ConvertTo-Hex 'Vicky')")
+					$verify = $vn.Reader.ReadLine()
+					$probe = Accept-Line $vnListener
+					Check ($probe -and $probe.Line -eq 'VNPROBE') "the directory checks the VirtuaNES-K host with VNPROBE ($($probe.Line))"
+					if ($probe) {
+						$answer = [Text.Encoding]::ASCII.GetBytes(($verify -replace '^VERIFY', 'VNPROOF') + "`n")
+						$probe.Stream.Write($answer, 0, $answer.Length); $probe.Client.Close()
+					}
+					Check ($vn.Reader.ReadLine() -eq 'OK') 'the VirtuaNES-K host is listed'
+
+					$fk = @(Invoke-Directory 'FKLIST1' $false | Where-Object { $_ -like "GAME`t*" })
+					$vnRows = @(Invoke-Directory 'LISTUDP' $false | Where-Object { $_ -like "GAME`t*" })
+					$vn3 = @(Invoke-Directory 'LIST3' $false | Where-Object { $_ -like "GAME`t*" })
+					$fkTls = @(Invoke-Directory 'FKLIST1' $true | Where-Object { $_ -like "GAME`t*" })
+					$vnTls = @(Invoke-Directory 'LIST7' $true | Where-Object { $_ -like "GAME`t*" })
+					$fkOnly = { param($rows) $rows.Count -eq 1 -and $rows[0] -like "GAME`t127.0.0.1:$GamePort`t*" }
+					$vnOnly = { param($rows) $rows.Count -eq 1 -and $rows[0] -like "GAME`t127.0.0.1:$vnPort`t*" }
+					Check (& $fkOnly $fk) "FKLIST1 lists only the FCEUXK game ($($fk -join ' | '))"
+					Check ((& $vnOnly $vnRows) -and (& $vnOnly $vn3)) "LISTUDP and LIST3 list only the VirtuaNES-K game ($($vnRows -join ' | '))"
+					Check ((& $fkOnly $fkTls) -and (& $vnOnly $vnTls)) 'the TLS listener keeps the platforms apart too (FKLIST1, LIST7)'
+					$row = Find-Row $false $GamePort
+					Check ($row -and $row.Fields -eq 11 -and $row.Version -match '^\d' -and $row.Transport -eq 'tcp' -and $row.Fingerprint -eq '-') "the FCEUXK row carries transport, encryption, force, fingerprint and version (FCEUXK $($row.Version))"
+
+					$g = Start-UiGuest (Join-Path $dir 'Bob') 'Bob'
+					$list = Refresh-Games $g "127.0.0.1:$NativePort" $false
+					Check (@($list.Rows | Where-Object { $_ -match "127\.0\.0\.1:$GamePort$" }).Count -eq 1 -and @($list.Rows | Where-Object { $_ -match ":$vnPort$" }).Count -eq 0) "Waiting Games shows the FCEUXK game and not the VirtuaNES-K game ($($list.Rows -join ' | '))"
+					$null = Stop-FkPeer $g
+
+					# Neither host passes the other platform's port check.
+					$fkProbe = New-LineClient '127.0.0.1' $GamePort
+					$fkProbe.Writer.WriteLine('VNPROBE')
+					$reply = try { $fkProbe.Reader.ReadLine() } catch { $null }
+					$fkProbe.Client.Close()
+					Check (-not $reply) "the FCEUXK host does not answer VNPROBE ($reply)"
+					$claim = New-LineClient '127.0.0.1' $NativePort
+					$claim.Writer.WriteLine("HOST4`t$GamePort`t2`t$(ConvertTo-Hex 'Claim')`t$(ConvertTo-Hex 'Mallory')")
+					$null = $claim.Reader.ReadLine()
+					$claimReply = $claim.Reader.ReadLine(); $claim.Client.Close()
+					Check ($claimReply -eq 'ERR_PORT') "a VirtuaNES-K listing of the FCEUXK game port fails the port check ($claimReply)"
+					$claim = New-LineClient '127.0.0.1' $NativePort
+					$claim.Writer.WriteLine("FKHOST1`t$vnPort`t2`ttcp`t0`t0`t-`t0.1`t$(ConvertTo-Hex 'Claim')`t$(ConvertTo-Hex 'Mallory')")
+					$null = $claim.Reader.ReadLine()
+					$probe = Accept-Line $vnListener
+					Check ($probe -and $probe.Line -eq 'FKPROBE1') "the directory checks an FCEUXK listing with FKPROBE1 ($($probe.Line))"
+					if ($probe) { $probe.Client.Close() }   # a VirtuaNES-K host does not know FKPROBE1
+					$claimReply = $claim.Reader.ReadLine(); $claim.Client.Close()
+					Check ($claimReply -eq 'ERR_PORT') "an FCEUXK listing of the VirtuaNES-K game port fails ($claimReply)"
+
+					$games = @(Get-Json '/api/v1/games')
+					$fkGame = @($games | Where-Object { $_.platform -eq 'fceuxk' -and $_.port -eq $GamePort })
+					$vnGame = @($games | Where-Object { $_.platform -eq 'virtuanes' -and $_.port -eq $vnPort })
+					Check ($fkGame.Count -eq 1 -and $fkGame[0].url -eq "fceuxk://127.0.0.1:$GamePort" -and $fkGame[0].version -like 'FCEUXK *' -and $fkGame[0].encryption -eq 'None') "the JSON API lists the FCEUXK game ($($fkGame[0].url), $($fkGame[0].version))"
+					Check ($vnGame.Count -eq 1 -and $vnGame[0].url -eq "virtuanes://127.0.0.1:$vnPort") "the JSON API lists the VirtuaNES-K game ($($vnGame[0].url))"
+					$page = (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$HttpPort/games" -TimeoutSec 5).Content
+					Check ($page.Contains("href=`"fceuxk://127.0.0.1:$GamePort`"") -and $page.Contains('<td>FCEUXK ') -and $page.Contains("href=`"virtuanes://127.0.0.1:$vnPort`"")) 'the web page links the FCEUXK game (fceuxk://) next to the VirtuaNES-K game'
+				} finally {
+					$vn.Client.Close(); $vnListener.Stop()
+				}
+				$null = Stop-FkPeer $h
+				$gone = Wait-Row $false $GamePort { param($r) -not $r } 10
+				Check (-not $gone -and @(Invoke-Directory 'LISTUDP' $false | Where-Object { $_ -like "GAME`t*" }).Count -eq 0) 'both listings are removed when the hosts leave'
+			}
+			'link' {
+				$h = Start-Host (Join-Path $dir 'host') @{ FCEUXK_NETTEST_DIRECTORY = "127.0.0.1:$NativePort"; FCEUXK_NETTEST_TRANSPORT = 'udp' }
+				$null = Wait-FkLog $h.Log 'directory=Listed' 20000
+				$game = @(Get-Json '/api/v1/games' | Where-Object { $_.platform -eq 'fceuxk' -and $_.port -eq $GamePort }) | Select-Object -First 1
+				$url = $game.url
+				Check ($url -eq "fceuxk://127.0.0.1:$($GamePort)?transport=udp") "ZBattle II links the UDP game as $url"
+				# A guest without the ROM open (it is in its ROM folder), started through the registered fceuxk:// handler.
+				$gd = Join-Path $dir 'Bob'
+				$null = New-Item -ItemType Directory -Force -Path (Join-Path $gd 'roms')
+				Get-ChildItem (Split-Path $Exe) -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Copy-Item -Destination $gd
+				[IO.File]::WriteAllBytes((Join-Path $gd 'roms\netplay-test.nes'), $romBytes)
+				$guestExe = Join-Path $gd (Split-Path $Exe -Leaf)
+				$key = 'HKCU:\Software\Classes\fceuxk'
+				$hadHandler = Test-Path $key
+				$registered = $false
+				if ($hadHandler) { Write-Host "  (an fceuxk:// handler is already registered; the shell launch is skipped)" }
+				else {
+					$out = & (Join-Path $PSScriptRoot '..\..\scripts\register-links.ps1') -ClientExe $guestExe
+					$registered = $true
+					$command = (Get-Item "$key\shell\open\command").GetValue('')
+					Check ($command -eq "`"$guestExe`" `"%1`"" -and (Get-Item $key).GetValue('URL Protocol') -eq '') "register-links.ps1 registers fceuxk:// ($out)"
+					$again = try { & (Join-Path $PSScriptRoot '..\..\scripts\register-links.ps1') -ClientExe $Exe; $false } catch { $true }
+					Check $again 'register-links.ps1 refuses to replace a handler for another executable'
+				}
+				try {
+					$envs = @{ FCEUXK_NETTEST = (Join-Path $gd 'netplay.log'); FCEUXK_NETTEST_ROLE = 'guest'; FCEUXK_NETTEST_BEGIN = 'ui'; FCEUXK_NETTEST_FRAMES = $Frames }
+					foreach ($k in $envs.Keys) { Set-Item -Path "Env:$k" -Value ([string]$envs[$k]) }
+					try {
+						if ($registered) { Start-Process $url } else { $null = Start-Process -FilePath $guestExe -ArgumentList "`"$url`"" -WorkingDirectory $gd -PassThru }
+					} finally { foreach ($k in $envs.Keys) { Remove-Item -Path "Env:$k" -ErrorAction SilentlyContinue } }
+					$proc = $null
+					for ($i = 0; $i -lt 50 -and -not $proc; $i++) { Start-Sleep -Milliseconds 200; $proc = Get-Process | Where-Object { $_.Path -eq $guestExe } | Select-Object -First 1 }
+					Check ($null -ne $proc) "the link started FCEUXK ($guestExe)"
+					$g = @{ Process = $proc; Dir = $gd; Log = (Join-Path $gd 'netplay.log') }
+					$net = Get-FkWindow $proc 'Network Play' 15000
+					Check ($net -ne [IntPtr]::Zero) 'the link opened Network Play'
+					$joinChecked = [int][FkTestUi]::SendMessage((Get-FkItem $net $IDC_FKN.Join), $BM_GETCHECK, [IntPtr]::Zero, [IntPtr]::Zero) -eq 1
+					$udpSelected = [int][FkTestUi]::SendMessage((Get-FkItem $net $IDC_FKN.Protocol), 0x147, [IntPtr]::Zero, [IntPtr]::Zero) -eq 1   # CB_GETCURSEL
+					$status = Wait-FkText $net $IDC_FKN.Status 'Press Connect' 5000
+					Check ($joinChecked -and $udpSelected -and (Get-FkText $net $IDC_FKN.Address) -eq "127.0.0.1:$GamePort") "Join, the address and UDP are filled in ($status)"
+					Set-FkText $net $IDC_FKN.Nick 'Bob'
+					Invoke-FkClick $net $IDC_FKN.Connect
+					$started = Wait-FkLog $h.Log '^STARTED' 30000
+					Check ($null -ne $started) 'the game started after Connect'
+					Wait-Exit @($h, $g)
+					$null = Check-Sync @($h, $g) 'the guest from the link played in sync'
+				} finally {
+					if ($registered) { Remove-Item -Recurse -Force $key; Check (-not (Test-Path $key)) 'the test fceuxk:// handler was removed' }
+				}
+				$badDir = Join-Path $dir 'bad'
+				$null = New-Item -ItemType Directory -Force -Path $badDir
+				Get-ChildItem (Split-Path $Exe) -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Copy-Item -Destination $badDir
+				$bp = Start-Process -FilePath (Join-Path $badDir (Split-Path $Exe -Leaf)) -ArgumentList '"fceuxk://127.0.0.1:80"' -WorkingDirectory $badDir -PassThru
+				$box = Get-FkWindow $bp 'Network Play' 15000
+				$text = if ($box -ne [IntPtr]::Zero) { Get-FkText $box 0xFFFF } else { '' }
+				Check ($text -match 'between 1024 and 65535') "a link with port 80 is refused with a message ($text)"
+				if ($box -ne [IntPtr]::Zero) { Invoke-FkClick $box $IDOK }
+				$null = Stop-FkPeer @{ Process = $bp }
 			}
 		}
 	}

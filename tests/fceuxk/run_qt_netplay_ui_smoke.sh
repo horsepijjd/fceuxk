@@ -9,8 +9,12 @@
 #           fceux.cfg (SDL.FkNet*) and the automatic movies are checked.
 #  Round 2: Data encryption with a custom self-signed host certificate (openssl): the guest gets
 #           the fingerprint trust prompt, accepts it, and the Encryption window shows TLS.
+#  Round 3: fceuxk:// join links on the command line open Network Play in Join mode with the
+#           address and transport filled in; a malformed link opens no session.
 # Usage: run_qt_netplay_ui_smoke.sh [path/to/fceux] [outdir]
 # Runs on a private Xvfb display unless FK_USE_DISPLAY=1. Needs python3 and openssl (round 2).
+# FK_NETUI_ZBATTLE=<zbattle-ii binary> uses a real ZBattle II 0.2.0+ directory in round 1 instead
+# of fake_zbattle.py, and checks that its VirtuaNES-K list does not contain the FCEUXK game.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 EXE=${1:-$HERE/../../build/src/fceux}
@@ -50,8 +54,16 @@ show_fails() { grep -E '^FAIL' "$1/ui.log" | sed "s|^|  [$(basename "$1")] |"; }
 # ---- round 1: waiting games, lobby, game, chat, disconnect -------------------------------------
 A=$OUT/host; B=$OUT/guest
 peer "$A"; peer "$B"
-python3 "$HERE/fake_zbattle.py" $DIRPORT "$OUT/directory.log" &
+if [ -n "${FK_NETUI_ZBATTLE:-}" ]; then
+	printf '{"netplay_host": "127.0.0.1", "netplay_port": %s, "http": false, "zsnes": false, "logging": {"console": false}}\n' \
+		$DIRPORT >"$OUT/zbattle.json"
+	"$FK_NETUI_ZBATTLE" --config "$OUT/zbattle.json" >"$OUT/directory.log" 2>&1 &
+else
+	python3 "$HERE/fake_zbattle.py" $DIRPORT "$OUT/directory.log" &
+fi
 DIRPID=$!
+# list <verb>: the directory's native reply to one list request
+list() { python3 -c "import socket, sys; s = socket.create_connection(('127.0.0.1', $DIRPORT), 3); s.sendall(sys.argv[1].encode() + b'\n'); print(s.makefile().read(), end='')" "$1"; }
 cat >"$A/script.txt" <<EOF
 menu network
 wait fkNetDialog 10
@@ -148,6 +160,11 @@ EOF
 launch "$A" "$A/script.txt" "$A/roms/netplay-test.nes"; PA=$LAST
 sleep 1
 launch "$B" "$B/script.txt"; PB=$LAST
+FKLIST="" ; VNLIST=""
+for i in $(seq 1 60); do
+	FKLIST=$(list FKLIST1 2>/dev/null); case "$FKLIST" in *"127.0.0.1:$PORT1"*) break;; esac; sleep 0.25
+done
+VNLIST=$(list LISTUDP 2>/dev/null)
 finish $PA 150; finish $PB 30
 kill $DIRPID 2>/dev/null; wait $DIRPID 2>/dev/null
 show_fails "$A"; show_fails "$B"
@@ -158,6 +175,10 @@ check "Netplay > Waiting Games... opens Waiting Games" 'ok "$A" "wait fkNetWaiti
 check "host is waiting and the button reads Start game" 'ok "$A" "wait fkNetStatus 15 Waiting for a player" && grep -q "TEXT fkNetConnect 0 Start game" "$A/ui.log"'
 check "host listed its game on the directory (List my game)" 'ok "$A" "wait fkNetDirectoryStatus 20 Your game: Listed"'
 check "guest sees the game in Waiting Games" 'grep -q "TEXT fkNetGames 1 .* - UiHost (1/2)  TCP  None  127.0.0.1:$PORT1" "$B/ui.log"'
+check "the directory lists the game with FKLIST1 (tcp, no encryption, version)" 'printf "%s\n" "$FKLIST" | grep -q "$(printf "^GAME\t127.0.0.1:%s\t1\t2\ttcp\t0\t0\t-\t" $PORT1)"'
+if [ -n "${FK_NETUI_ZBATTLE:-}" ]; then
+	check "ZBattle II's VirtuaNES-K list (LISTUDP) does not contain the FCEUXK game" '[ "$VNLIST" = "END" ]'
+fi
 check "guest joined from Waiting Games" 'ok "$B" "wait fkNetStatus 30 Joined as P2" && grep -q "TEXT fkNetAddress 0 127.0.0.1:$PORT1" "$B/ui.log"'
 check "host lists the guest" 'ok "$A" "wait fkNetStatus 90 2 players connected" && grep -q "TEXT fkNetName2 1 P2 UiGuest" "$A/ui.log"'
 check "lobby chat reaches the host" 'ok "$A" "wait fkNetChatLog 30 UiGuest: hello lobby"'
@@ -249,6 +270,32 @@ EOF
 else
 	echo "SKIP: round 2 (openssl not found)"
 fi
+
+# ---- round 3: fceuxk:// join links ---------------------------------------------------------------
+C=$OUT/link; D=$OUT/badlink
+peer "$C"; peer "$D"
+cat >"$C/script.txt" <<EOF
+wait fkNetDialog 15
+wait fkNetStatus 10 Press Connect to join 127.0.0.1:4777 \(UDP\)
+log fkNetJoin
+log fkNetAddress
+log fkNetProtocol
+log fkNetStatus
+shot fkNetDialog $OUT/r3-link.png
+quit
+EOF
+cat >"$D/script.txt" <<EOF
+sleep 3000
+quit
+EOF
+launch "$C" "$C/script.txt" "fceuxk://127.0.0.1:4777/?transport=udp"; PC=$LAST
+launch "$D" "$D/script.txt" "fceuxk://127.0.0.1:80"; PD=$LAST
+finish $PC 30; finish $PD 30
+show_fails "$C"
+check "an fceuxk:// link opens Network Play in Join mode with the address" 'grep -q "TEXT fkNetJoin 1 .*\[x\]" "$C/ui.log" && grep -q "TEXT fkNetAddress 1 127.0.0.1:4777$" "$C/ui.log"'
+check "?transport=udp selects UDP" 'grep -q "TEXT fkNetProtocol 1 UDP" "$C/ui.log"'
+check "the link instance ran its script to the end" 'grep -q "^DONE" "$C/ui.log"'
+check "a link with a port below 1024 opens no session and does not exit" 'grep -q "^DONE" "$D/ui.log" && ! grep -q "TEXT fkNetAddress .*127.0.0.1:80" "$D/ui.log"'
 
 echo "Screenshots: $OUT/*.png"
 echo "$([ $fails -eq 0 ] && echo 'ALL PASSED' || echo "FAILED: $fails")"

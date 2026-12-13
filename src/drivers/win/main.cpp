@@ -791,7 +791,7 @@ int main(int argc,char *argv[])
 		FCEUI_SetUserPalette(cpalette,cpalette_count);
 	}
 
-	if(!t)
+	if(!t || FK_NetWinIsLink(t))
 	{
 		fullscreen=0;
 	}
@@ -853,7 +853,10 @@ int main(int argc,char *argv[])
 
 	InitSpeedThrottle();
 
-	if (t)
+	if (t && FK_NetWinIsLink(t))
+	{
+		FK_NetWinOpenLink(t); // FCEUXK: an fceuxk:// join link (ZBattle II) opens Network Play
+	} else if (t)
 	{
 		ALoad(t);
 	} else

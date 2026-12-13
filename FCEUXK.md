@@ -49,6 +49,10 @@ The host generates a self-signed certificate for each game, and guests trust it 
 
 Enter the directory address in **Waiting Games...**. A host checks **List my game** to publish the game; guests press **Refresh** and **Join**. The plain directory port is TCP 7846. **TLS directory** uses TCP 7847 and a certificate the system trusts. **Data** and **All** games are listed only on a TLS directory. The directory checks the advertised game port over the game's own protocol, so forward that port when hosting behind a router. A game that accepts joins while playing stays listed with its player count; other games leave the list when they start.
 
+FCEUXK needs ZBattle II 0.2.0 or newer, which lists FCEUXK games separately from VirtuaNES-K games. FCEUXK players see only FCEUXK games, and VirtuaNES-K players do not see them.
+
+ZBattle II's web page links each FCEUXK game as `fceuxk://host:port`, with `?transport=udp` for UDP games. On Windows, run `register-links.ps1` from the FCEUXK folder once to open these links with FCEUXK (add `-ClientExe` with the path of `fceux64.exe` or `fceux.exe` if the script is elsewhere). The handler is registered for your Windows user only. Opening a link, or starting FCEUXK with a link as its file argument, opens **Network Play** in **Join** mode with the address and transport filled in. Check your nickname and press **Connect**. On Linux, register `fceux %u` as the handler for `x-scheme-handler/fceuxk` in a `.desktop` file.
+
 ## Kaillera
 
 Choose **Netplay > Kaillera...**. On Windows this opens `kailleraclient.dll` (Open Kaillera n02 v0.18, shipped beside the exe). Qt builds have a built-in n02 client with Servers, Peer-to-Peer, Lobby and Game Room tabs. Both report the application name **FCEUXK 0.1** and use the same protocol, so Windows and Qt players can meet in one game, on a server or peer-to-peer: the Qt client speaks the peer-to-peer protocol of the n02 v0.18 DLL, either side can host. The host needs its UDP port reachable (router port forward; on Windows allow FCEUXK in the firewall prompt).
