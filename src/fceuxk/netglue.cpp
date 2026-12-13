@@ -64,6 +64,7 @@ struct Glue
 	int selfSlot;          // 0..3, kSpectatorSlot
 	int players;
 	std::string label;     // movie "comment netplay <label>"
+	std::vector<std::string> authors;   // everyone who played in this game, in order of joining
 
 	// Frame being emulated.
 	uint8_t pads[4];
@@ -243,6 +244,27 @@ void RunVisible(uint32_t frame, const uint8_t pads[kMaxPlayers], uint8_t mask) {
 
 // A host state load at this frame: the automatic movie continues in a new file that starts from
 // the host's state (the state the frame began with).
+std::string JoinAuthors()
+{
+	std::string text;
+	for (size_t i = 0; i < g.authors.size(); i++)
+		text += (i ? ", " : "") + g.authors[i];
+	return text;
+}
+
+// Movie authors: the players at the start and everyone who joins later (late join). Players who
+// left stay listed: they played in the recorded game.
+void AddAuthor(const std::string &nick)
+{
+	if (nick.empty())
+		return;
+	for (size_t i = 0; i < g.authors.size(); i++)
+		if (g.authors[i] == nick)
+			return;
+	g.authors.push_back(nick);
+	FK_AutoMovieSetAuthors(JoinAuthors());
+}
+
 void NewMovieSegment(const Bytes &state)
 {
 	if (!FCEUMOV_Mode(MOVIEMODE_RECORD))
@@ -526,8 +548,12 @@ void BeginGame()
 	const int localPlayer = info.spectator ? 0 : info.selfSlot + 1;
 	if (!FK_SessionBegin(FK_SESSION_NATIVE, localPlayer, info.players, info.host))
 		return Fail("The emulator could not start the online session.");
+	g.authors.clear();
 	for (int i = 0; i < kMaxPlayers; i++)
+	{
 		FK_SessionSetPlayerName(i + 1, info.names[i].c_str());
+		AddAuthor(info.names[i]);
+	}
 	FK_SessionSetServerLabel(g.label.empty() ? info.hostAddress.c_str() : g.label.c_str());
 	FK_SessionSetInputExchanger(Exchanger, NULL);
 	FK_SessionSetUiFilter(UiFilter, NULL);
@@ -588,12 +614,14 @@ void HandleEvent(const Event &e)
 		Notify(FK_NET_EVENT_CHAT, e.text);
 		break;
 	case EventType::TrustPrompt:
+		TestLog("TRUSTPROMPT %s\n", g.session->GetLobby().pendingFingerprint.c_str());
 		if (listener)
 			Notify(FK_NET_EVENT_TRUST, g.session->GetLobby().pendingFingerprint);
 		else
 			g.session->ConfirmFingerprint(false);
 		break;
 	case EventType::CertificateFallback:
+		TestLog("CERTFALLBACK %s\n", e.text.c_str());
 		Notify(FK_NET_EVENT_STATUS, e.text);
 		break;
 	case EventType::Started:
@@ -604,6 +632,8 @@ void HandleEvent(const Event &e)
 		{
 			if (FK_SessionActive())
 				FK_SessionSetPlayerName(e.slot + 1, e.text.c_str());
+			AddAuthor(e.text);
+			TestLog("ROSTER %d %s\n", e.slot, e.text.c_str());
 			char text[128];
 			if (e.text.empty())
 				snprintf(text, sizeof(text), "Player %d left.", e.slot + 1);
@@ -797,6 +827,8 @@ void FK_NetEnd(const char *reason)
 		FK_SessionSetEndedCallback(NULL, NULL);
 		FK_SessionEnd();   // stops the automatic movie (written with every confirmed frame)
 	}
+	g.authors.clear();
+	FK_AutoMovieSetAuthors(std::string());
 	FCEUMOV_SetExternalRecording(false);
 	FK_ChatSetSender(NULL, NULL);
 	g.silent = false;
@@ -1024,13 +1056,21 @@ bool FK_NetEmulate(uint8_t **gfx, int32_t **sound, int32_t *soundSize, int skip)
 // FCEUXK_NETTEST_PLAYERS (host: players to wait for, host included), FCEUXK_NETTEST_SPECTATORS
 // FCEUXK_NETTEST_FRAMES (frames to check), FCEUXK_NETTEST_NICK, FCEUXK_NETTEST_STATE_LOAD=<frame>
 // (host saves a state at frame 30 and loads it through FCEUI_LoadState at this frame)
+// FCEUXK_NETTEST_LATE_JOIN=1 (host allows joins while playing; late guests simply start later)
+// FCEUXK_NETTEST_DIRECTORY=<host[:port]>, FCEUXK_NETTEST_DIRECTORY_TLS=0|1 (host lists the game)
+// FCEUXK_NETTEST_FINGERPRINT=<hex> (guest: the fingerprint from a TLS listing)
+// FCEUXK_NETTEST_CERT, FCEUXK_NETTEST_KEY (host: custom PEM files), FCEUXK_NETTEST_CERT_FALLBACK=0|1
+// FCEUXK_NETTEST_BEGIN=ui (the session is opened through the dialogs; the test drives the game)
+// FCEUXK_NETTEST_WAV=1, FCEUXK_NETTEST_AVI=1 (Win32) record the session to netplay.wav/.avi
+// Log lines: F <frame> <RAM hash> <pads> <mask> per confirmed frame, W <frame> <battery hash>
+// every 60 frames, CHAT, STARTED, ROSTER, LOBBYINFO, TRUSTPROMPT, CERTFALLBACK, DONE, EXIT.
 // The host ends the session 120 frames after FRAMES; every peer then closes the game (battery
 // saves are written by the normal path, so the test can check which peers wrote one) and exits.
 namespace
 {
 struct TestState
 {
-	bool requested, active, begun, startSent, done, savedState, loadedState, closing, endRequested;
+	bool requested, active, begun, startSent, done, savedState, loadedState, closing, endRequested, manual;
 	std::string role, logPath;
 	FILE *log;
 	FK_NetOptions options;
@@ -1039,6 +1079,11 @@ struct TestState
 	uint32_t hashFrame[kRing];
 	uint32_t hashValue[kRing];
 	uint32_t lastLogged;
+	uint32_t startFrame;            // first frame this peer runs (late joiners start later)
+	uint32_t saveFrame[kRing / 8];  // battery hash every 60 frames, taken when the frame ran
+	uint32_t saveValue[kRing / 8];
+	std::string lastLobbyNote;
+	bool avi;
 	int exitCode;
 	bool wav;
 	uint64_t audioSamples;
@@ -1046,12 +1091,14 @@ struct TestState
 	std::chrono::steady_clock::time_point started;
 	TestState()
 		: requested(false), active(false), begun(false), startSent(false), done(false), savedState(false),
-		  loadedState(false), closing(false), endRequested(false), log(NULL), wantPlayers(2), wantSpectators(0), frames(600),
-		  stateLoadFrame(0), lastLogged(0), exitCode(1), wav(false), audioSamples(0),
+		  loadedState(false), closing(false), endRequested(false), manual(false), log(NULL), wantPlayers(2), wantSpectators(0), frames(600),
+		  stateLoadFrame(0), lastLogged(0), startFrame(0), avi(false), exitCode(1), wav(false), audioSamples(0),
 		  visibleFrames(0), silentFrames(0), silentOutput(0)
 	{
 		memset(hashFrame, 0xff, sizeof(hashFrame));
 		memset(hashValue, 0, sizeof(hashValue));
+		memset(saveFrame, 0xff, sizeof(saveFrame));
+		memset(saveValue, 0, sizeof(saveValue));
 	}
 };
 TestState t;
@@ -1087,12 +1134,15 @@ void TestFinish(int code)
 		return;
 	t.closing = true;
 	t.exitCode = code;
+#ifdef __WIN_DRIVER__
+	if (t.avi)
+		FCEUI_AviEnd();
+#endif
 	if (t.wav)
-	{
 		FCEUI_EndWaveRecord();
+	if (t.wav || t.avi)
 		TestLog("AUDIO samples=%llu visible=%u silent=%u silentOutput=%u\n", (unsigned long long)t.audioSamples, t.visibleFrames,
 			t.silentFrames, t.silentOutput);
-	}
 	TestLog("EXIT %d\n", code);
 	if (t.log)
 		fclose(t.log);
@@ -1105,13 +1155,27 @@ void TestFinish(int code)
 
 // FCEUXK_NETTEST_WAV=1 records the session's sound to netplay.wav beside the log: it must hold
 // exactly the samples of the presented frames (silent rollback frames produce none).
+// FCEUXK_NETTEST_AVI=1 (Win32) records an AVI to netplay.avi beside the log the same way: one
+// video frame per presented frame, the presented frames' sound only.
 void TestOnGameStarted()
 {
-	if (!t.active || Env("FCEUXK_NETTEST_WAV") != "1")
+	if (!t.active)
 		return;
-	const std::string path = FK_PathJoin(FK_PathDirectory(t.logPath), "netplay.wav");
-	t.wav = FCEUI_BeginWaveRecord(path.c_str());
-	TestLog("WAV %s\n", t.wav ? path.c_str() : "failed");
+	t.startFrame = g.controller.NextFrame();
+	if (Env("FCEUXK_NETTEST_WAV") == "1")
+	{
+		const std::string path = FK_PathJoin(FK_PathDirectory(t.logPath), "netplay.wav");
+		t.wav = FCEUI_BeginWaveRecord(path.c_str());
+		TestLog("WAV %s\n", t.wav ? path.c_str() : "failed");
+	}
+#ifdef __WIN_DRIVER__
+	if (Env("FCEUXK_NETTEST_AVI") == "1")
+	{
+		const std::string path = FK_PathJoin(FK_PathDirectory(t.logPath), "netplay.avi");
+		t.avi = FCEUI_AviBegin(path.c_str()) != 0;
+		TestLog("AVI %s\n", t.avi ? path.c_str() : "failed");
+	}
+#endif
 }
 
 void TestOnPresented(bool silent, int32_t soundSize, bool picture)
@@ -1144,6 +1208,14 @@ void TestOnFrameRun(uint32_t frame)
 		return;
 	t.hashFrame[frame % kRing] = frame;
 	t.hashValue[frame % kRing] = Fnv(RAM, 0x800, 2166136261u);
+	if (frame % 60 == 0)
+	{
+		// The battery RAM as it is after this frame (late joiners must get the host's).
+		Bytes save;
+		const uint32_t slot = (frame / 60) % (kRing / 8);
+		t.saveFrame[slot] = frame;
+		t.saveValue[slot] = FK_SessionCaptureBattery(save) && !save.empty() ? Fnv(&save[0], save.size(), 2166136261u) : 0;
+	}
 }
 
 uint8_t TestPad(uint32_t frame)
@@ -1167,6 +1239,9 @@ void TestOnConfirmed(const ConfirmedFrame &frame)
 	if (f < t.frames)
 		TestLog("F %u %08x %02x%02x%02x%02x %02x\n", f, hash, frame.pads[0], frame.pads[1], frame.pads[2], frame.pads[3],
 			frame.activeMask);
+	const uint32_t saveSlot = (f / 60) % (kRing / 8);
+	if (f < t.frames && f % 60 == 0 && t.saveFrame[saveSlot] == f)
+		TestLog("W %u %08x\n", f, t.saveValue[saveSlot]);
 	for (size_t i = 0; i < frame.chat.size(); i++)
 		TestLog("CHAT %u %s\n", f, frame.chat[i].Format().c_str());
 	if (!frame.state.empty())
@@ -1181,7 +1256,7 @@ void TestOnConfirmed(const ConfirmedFrame &frame)
 				lobby.connections[i].security.c_str());
 	}
 	// Chat: each player says something once.
-	if (!g.spectator && g.selfSlot >= 0 && f == 100u + 20u * (uint32_t)g.selfSlot)
+	if (!g.spectator && g.selfSlot >= 0 && f == t.startFrame + 100u + 20u * (uint32_t)g.selfSlot)
 	{
 		char text[64];
 		snprintf(text, sizeof(text), "hello from P%d", g.selfSlot + 1);
@@ -1216,7 +1291,18 @@ void TestOnConfirmed(const ConfirmedFrame &frame)
 
 void TestOnLobby(const LobbyInfo &lobby)
 {
-	if (!t.active || !t.begun || t.startSent || !g.options.host)
+	if (!t.active || !t.begun)
+		return;
+	// Certificate and directory facts for the test scripts, once per change.
+	const std::string note = "fingerprint=" + (lobby.hostFingerprint.empty() ? std::string("-") : lobby.hostFingerprint) +
+		" custom-failed=" + (lobby.customCertificateFailed ? "1" : "0") + " directory=" +
+		(lobby.directoryStatus.empty() ? std::string("-") : lobby.directoryStatus);
+	if (note != t.lastLobbyNote)
+	{
+		t.lastLobbyNote = note;
+		TestLog("LOBBYINFO %s\n", note.c_str());
+	}
+	if (t.startSent || !g.options.host)
 		return;
 	static std::string last;
 	char state[160];
@@ -1258,6 +1344,16 @@ void TestOnPoll()
 		t.started = std::chrono::steady_clock::now();
 		t.log = FK_FileOpen(t.logPath, "wb");
 		TestLog("FCEUXK netplay test role=%s\n", t.role.c_str());
+	}
+	if (!t.begun && t.manual)
+	{
+		// FCEUXK_NETTEST_BEGIN=ui: the session is opened through the netplay dialogs.
+		if (FK_NetActive())
+		{
+			t.begun = true;
+			TestLog("BEGIN ui %s\n", g.options.host ? "host" : (g.options.spectate ? "spectator" : "guest"));
+		}
+		return;
 	}
 	if (!t.begun)
 	{
@@ -1315,6 +1411,15 @@ void FK_NetTestRequestFromEnvironment(void)
 	o.startFromState = EnvInt("FCEUXK_NETTEST_START_STATE", 0) != 0;
 	o.maxPlayers = EnvInt("FCEUXK_NETTEST_MAX_PLAYERS", 4);
 	o.allowSpectators = true;
+	o.allowLateJoin = EnvInt("FCEUXK_NETTEST_LATE_JOIN", 0) != 0;
+	o.directory = Env("FCEUXK_NETTEST_DIRECTORY");
+	o.listGame = !o.directory.empty();
+	o.directoryTls = EnvInt("FCEUXK_NETTEST_DIRECTORY_TLS", 0) != 0;
+	o.expectedFingerprint = Env("FCEUXK_NETTEST_FINGERPRINT");
+	o.encryption.certificateFile = Env("FCEUXK_NETTEST_CERT");
+	o.encryption.privateKeyFile = Env("FCEUXK_NETTEST_KEY", o.encryption.certificateFile.c_str());
+	o.encryption.fallbackToGeneratedCertificate = EnvInt("FCEUXK_NETTEST_CERT_FALLBACK", 1) != 0;
+	t.manual = Env("FCEUXK_NETTEST_BEGIN") == "ui";
 	// FCEUXK_NETTEST_LOOPBACK=0 listens and sends on every interface (tests between machines,
 	// e.g. a Windows build and a Linux build in WSL).
 	o.loopbackOnly = EnvInt("FCEUXK_NETTEST_LOOPBACK", 1) != 0;

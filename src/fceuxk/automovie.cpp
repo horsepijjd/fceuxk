@@ -27,6 +27,7 @@ namespace
 bool enabled[3] = { false, false, false };
 std::string directory;
 std::string ownedPath;
+std::string authorsOverride;
 bool pendingOffline = false;
 
 FK_AutoMovieKind CurrentKind()
@@ -111,7 +112,8 @@ bool FK_AutoMovieStart(void)
 		return false;   // the user's own movie (or TAS Editor) wins
 
 	const std::string path = MakePath(kind);
-	std::string author = FK_SessionActive() ? FK_SessionAuthors() : FK_GetNetplayNickname();
+	std::string author = !authorsOverride.empty() ? authorsOverride :
+		FK_SessionActive() ? FK_SessionAuthors() : FK_GetNetplayNickname();
 	FK_SessionInternalUi(true);   // the session blocks FCEUI_RECORDMOVIE for the user only
 	FCEUI_SaveMovie(path.c_str(), MOVIE_FLAG_NONE, mbstowcs(author));
 	FK_SessionInternalUi(false);
@@ -151,6 +153,26 @@ bool FK_AutoMovieNewSegment(void)
 		return FK_AutoMovieStart();
 	FK_AutoMovieStop();
 	return FK_AutoMovieStart();
+}
+
+void FK_AutoMovieSetAuthors(const std::string &authors)
+{
+	if (authors == authorsOverride)
+		return;
+	authorsOverride = authors;
+	if (!FK_AutoMovieIsOwned())
+		return;
+	const std::string text = !authors.empty() ? authors : FK_SessionActive() ? FK_SessionAuthors() : FK_GetNetplayNickname();
+	const std::wstring comment = L"author " + mbstowcs(text);
+	std::vector<std::wstring> &comments = currMovieData.comments;
+	size_t i = 0;
+	while (i < comments.size() && comments[i].compare(0, 7, L"author ") != 0)
+		i++;
+	if (i < comments.size())
+		comments[i] = comment;
+	else
+		comments.insert(comments.begin(), comment);
+	FCEUMOV_RedumpRecordingMovie();
 }
 
 void FK_AutoMovieOnGameLoaded(void)
