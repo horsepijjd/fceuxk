@@ -174,6 +174,17 @@ public:
 	std::string PlayerName(int player) const;      // after startup ("" if unknown)
 	uint64_t Ticks() const { return ticks; }
 
+	// The last completed synchronization (startup or savestate): ticks, wall time and blob bytes.
+	struct SyncStats
+	{
+		bool startup;
+		uint64_t ticks;
+		double seconds;
+		size_t bytes;
+		SyncStats() : startup(false), ticks(0), seconds(0), bytes(0) {}
+	};
+	const SyncStats &LastSync() const { return lastSync; }
+
 private:
 	struct Outgoing
 	{
@@ -220,6 +231,10 @@ private:
 	Mode mode;
 	std::string endReason;
 	uint64_t ticks;
+	uint64_t syncStartTick;           // first tick of the synchronization in progress
+	uint64_t syncStartUs;
+	size_t syncBytes;
+	SyncStats lastSync;
 	std::vector<Outgoing> outgoing;
 	Incoming incoming[FK_KSYNC_MAX_SLOTS];
 	Hello hellos[FK_KSYNC_MAX_SLOTS];

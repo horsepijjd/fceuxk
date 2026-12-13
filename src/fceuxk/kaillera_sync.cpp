@@ -10,6 +10,7 @@
 
 #include <zlib.h>
 
+#include <chrono>
 #include <stdio.h>
 #include <string.h>
 
@@ -69,10 +70,17 @@ std::string PlayerText(int index)
 	snprintf(buf, sizeof(buf), "Player %d", index + 1);
 	return buf;
 }
+
+uint64_t NowUs()
+{
+	return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 }
 
 FK_KSync::FK_KSync()
-	: core(NULL), mode(MODE_IDLE), ticks(0), stateAllowed(false), stateInFlight(false),
+	: core(NULL), mode(MODE_IDLE), ticks(0), syncStartTick(0), syncStartUs(0), syncBytes(0),
+	  stateAllowed(false), stateInFlight(false),
 	  localRomKnown(false)
 {
 	memset(absent, 0, sizeof(absent));
@@ -104,6 +112,10 @@ bool FK_KSync::Start(const FK_KSyncTransport &t, FK_KSyncCore *c, const FK_KSync
 	mode = MODE_STARTUP;
 	endReason.clear();
 	ticks = 0;
+	syncStartTick = 0;
+	syncStartUs = 0;
+	syncBytes = 0;
+	lastSync = SyncStats();
 	outgoing.clear();
 	for (int i = 0; i < FK_KSYNC_MAX_SLOTS; i++)
 	{
@@ -254,6 +266,8 @@ FK_KSync::StepResult FK_KSync::Step(uint8_t localPad, uint8_t joy[4])
 	const int slots = received / FK_KSYNC_PAYLOAD;
 	const bool frame = mode == MODE_PLAYING;   // decided before this tick is processed
 	ticks++;
+	if (ticks == 1)
+		syncStartUs = NowUs();   // startup timing starts with the first tick
 	uint8_t pads[4] = { 0, 0, 0, 0 };
 	for (int i = 0; i < options.playerCount; i++)
 	{
@@ -341,6 +355,9 @@ bool FK_KSync::ProcessSlot(int index, const uint8_t *slot, bool frame)
 				return false;
 			}
 			mode = MODE_TRANSFER;   // from the next tick on, emulation waits for the state
+			syncStartTick = ticks - 1;
+			syncStartUs = NowUs();
+			syncBytes = 0;
 		}
 		else
 		{
@@ -432,8 +449,15 @@ bool FK_KSync::BlobComplete(int index, uint8_t kind, std::vector<uint8_t> &bytes
 	if (options.localPlayer == 1)
 		stateInFlight = false;
 	mode = MODE_PLAYING;
+	lastSync = SyncStats();
+	lastSync.ticks = ticks - syncStartTick;
+	lastSync.seconds = (NowUs() - syncStartUs) / 1e6;
+	lastSync.bytes = bytes.size();
 	core->Synchronized(false);
-	core->ChatSystem("Kaillera: savestate synchronized.");
+	char msg[120];
+	snprintf(msg, sizeof(msg), "Kaillera: savestate synchronized (%u KB in %.1f s).",
+		(unsigned)((bytes.size() + 1023) / 1024), lastSync.seconds);
+	core->ChatSystem(msg);
 	return true;
 }
 
@@ -515,6 +539,7 @@ bool FK_KSync::ParseHello(int index, const std::vector<uint8_t> &b)
 	}
 	h.done = true;
 	hellos[index] = h;
+	syncBytes += b.size();
 	return true;
 }
 
@@ -575,10 +600,15 @@ void FK_KSync::FinishStartup()
 		names[i] = hellos[i].name;
 		hellos[i] = Hello();
 	}
+	lastSync = SyncStats();
+	lastSync.startup = true;
+	lastSync.ticks = ticks;
+	lastSync.seconds = (NowUs() - syncStartUs) / 1e6;
+	lastSync.bytes = syncBytes;
 	core->Synchronized(true);
-	char msg[160];
-	snprintf(msg, sizeof(msg), "Kaillera: game synchronized with %d player%s; savestate transfers %s.",
-		present, present == 1 ? "" : "s", stateAllowed ? "allowed" : "off");
+	char msg[200];
+	snprintf(msg, sizeof(msg), "Kaillera: game synchronized with %d player%s in %.1f s; savestate transfers %s.",
+		present, present == 1 ? "" : "s", lastSync.seconds, stateAllowed ? "allowed" : "off");
 	core->ChatSystem(msg);
 }
 

@@ -76,14 +76,17 @@ function Run-Game([int]$n) {
 		$rom = Join-Path $dir 'roms\Kaillera Test.nes'
 		[IO.File]::WriteAllBytes($rom, (New-KailleraTestRom 7))
 		$sav = New-Object byte[] 8192
-		for ($k = 0; $k -lt $sav.Length; $k++) { $sav[$k] = [byte](($i * 17 + $k) -band 0xFF) }
+		# Pseudo-random (incompressible): the slowest 8 KB battery save to transfer.
+		$x = [uint32]($i * 2654435761 % 4294967296)
+		for ($k = 0; $k -lt $sav.Length; $k++) { $x = [uint32](($x * [uint64]1664525 + 1013904223) % 4294967296); $sav[$k] = [byte]($x -shr 24) }
 		[IO.File]::WriteAllBytes((Join-Path $dir 'sav\Kaillera Test.sav'), $sav)
 		Set-Content -Encoding ASCII -Path (Join-Path $dir 'n02.ini') -Value @('[kaillera]', "ip=$serverIp", "nick=Name$i")
 		$env:FKFIX_SESSION = $session; $env:FKFIX_PLAYER = "$i"; $env:FKFIX_PLAYERS = "$n"; $env:FKFIX_DELAY = '3'
 		$env:FKFIX_GAME = 'Kaillera Test'; $env:FKFIX_LOG = Join-Path $dir 'fixture.log'
+		$env:FCEUXK_KAILLERA_TIMING = Join-Path $dir 'timing.txt'
 		$env:FCEUXK_KAILLERA_TRACE = Join-Path $dir 'trace.txt'; $env:FCEUXK_KAILLERA_TEST_INPUT = "$($i * 7919 + $n)"
 		try { $p = Start-Fceuxk $testExe $rom $dir }
-		finally { Remove-Item Env:FKFIX_*, Env:FCEUXK_KAILLERA_TRACE, Env:FCEUXK_KAILLERA_TEST_INPUT -ErrorAction SilentlyContinue }
+		finally { Remove-Item Env:FKFIX_*, Env:FCEUXK_KAILLERA_TRACE, Env:FCEUXK_KAILLERA_TEST_INPUT, Env:FCEUXK_KAILLERA_TIMING -ErrorAction SilentlyContinue }
 		$clients += @{ Dir = $dir; Process = $p; Sav = $sav; Trace = (Join-Path $dir 'trace.txt'); Player = $i }
 	}
 	Start-Sleep -Seconds 2
@@ -175,6 +178,14 @@ function Run-Game([int]$n) {
 			$now = [IO.File]::ReadAllBytes((Join-Path $c.Dir 'sav\Kaillera Test.sav'))
 			Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($c.Sav)) ($who + 'own .sav untouched (player 1''s save stayed in memory)')
 		}
+		# Synchronization timing (FCEUXK_KAILLERA_TIMING): startup (hellos with player 1's battery) and the state.
+		$timing = Join-Path $c.Dir 'timing.txt'
+		$lines = if (Test-Path $timing) { @(Get-Content $timing) } else { @() }
+		foreach ($l in $lines) {
+			$f = $l.Split(' ')
+			if ($f.Count -eq 4) { $who + ('{0}: {1} bytes in {2} ticks, {3} s ({4:0.000} s per KB)' -f $f[0], $f[3], $f[1], $f[2], ([double]$f[2] * 1024 / [math]::Max(1, [double]$f[3]))) }
+		}
+		Check (($lines -match '^startup ').Count -eq 1 -and ($lines -match '^state ').Count -eq 1) ($who + 'timing of the startup and the savestate transfer logged')
 		$log = Get-Content -Raw (Join-Path $c.Dir 'fixture.log')
 		Check ($log -match '(?m)^app: FCEUXK 0\.1\r?$') ($who + 'appName FCEUXK 0.1 given to the client')
 		Check ($log -match 'gameCallback returned') ($who + 'gameCallback returned')
