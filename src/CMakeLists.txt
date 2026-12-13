@@ -981,11 +981,12 @@ if (FCEUXK_BUNDLED_WOLFSSL)
 	if (NOT EXISTS ${FK_WOLFSSL_DIR}/CMakeLists.txt)
 		message( FATAL_ERROR "third_party/wolfssl is empty. Run: git submodule update --init third_party/wolfssl, or configure with -DFCEUXK_BUNDLED_WOLFSSL=OFF to use a system wolfSSL.")
 	endif()
-	# The same feature set as scripts/build-wolfssl.ps1 (TLS 1.3 and DTLS 1.3 only).
+	# The same feature set as scripts/build-wolfssl.ps1 (TLS 1.3 and DTLS 1.3 only; ticket nonces of any length,
+	# which rustls servers such as ZBattle II's TLS listener need).
 	set(WOLFSSL_ROOT ${FK_WOLFSSL_DIR})
 	foreach(FK_OPTION
 			BUILD_OUT_OF_TREE TLS13 DTLS DTLS13 DTLS_MTU CURVE25519 MLKEM PQC_HYBRIDS AESGCM SHA384 CHACHA POLY1305
-			KEYGEN CERTGEN OPENSSLEXTRA SESSION_TICKET SNI IP_ALT_NAME SYS_CA_CERTS)
+			KEYGEN CERTGEN OPENSSLEXTRA SESSION_TICKET SNI IP_ALT_NAME SYS_CA_CERTS TICKET_NONCE_MALLOC)
 		set(WOLFSSL_${FK_OPTION} "yes" CACHE STRING "" FORCE)
 	endforeach()
 	foreach(FK_OPTION

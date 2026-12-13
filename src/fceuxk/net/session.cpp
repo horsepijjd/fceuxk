@@ -570,6 +570,10 @@ void Session::Impl::Sniff(Peer& peer, uint64_t now) {
 	const size_t have = link.Peek(bytes, sizeof(bytes));
 	if (have >= 8 && !memcmp(bytes, "VNPROBE\n", 8)) {
 		const std::string proof = listing.TcpProof();
+		// ZBattle II connects for the port check right after it sent VERIFY, so the probe can
+		// arrive before the listing thread has read VERIFY (over TLS it often does). Wait for
+		// the proof while the listing is being published.
+		if (proof.empty() && listing.Running() && listing.Status() == "Listing..." && util::Elapsed(now, peer.since) < 5000) return;
 		link.Read(bytes, 8);
 		if (!proof.empty()) link.Write(proof.data(), proof.size());
 		ClosePeer(peer, now);
@@ -1073,7 +1077,9 @@ void Session::Impl::CompleteStart(uint64_t now) {
 		const Peer* player = slot ? PlayerAt(slot) : NULL;
 		names[slot] = slot == 0 ? setup.nick : player ? player->nick : std::string();
 	}
-	listing.Stop();
+	// A game that admits late joiners stays listed with its player count (COUNT), as ZBattle II
+	// lists games with open seats; other games leave the waiting-game list when they start.
+	if (!setup.allowLateJoin) listing.Stop();
 	nextConfirm = 0;
 	hostFirstInput = delays[0];
 	uint8_t mask = 1;

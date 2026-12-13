@@ -97,7 +97,13 @@ function Set-FkText([IntPtr]$dlg, [int]$id, [string]$text) { [void][FkTestUi]::S
 function Set-FkCheck([IntPtr]$dlg, [int]$id, [bool]$on) { [void][FkTestUi]::SendMessage((Get-FkItem $dlg $id), $BM_SETCHECK, [IntPtr]([int]$on), [IntPtr]::Zero) }
 # WM_COMMAND/BN_CLICKED to the dialog: BM_CLICK needs the dialog to be the active window.
 function Invoke-FkClick([IntPtr]$dlg, [int]$id) { [void][FkTestUi]::PostMessage($dlg, $WM_COMMAND, [IntPtr]$id, (Get-FkItem $dlg $id)) }
-function Invoke-FkMenu($proc, [int]$id) { $proc.Refresh(); [void][FkTestUi]::PostMessage($proc.MainWindowHandle, $WM_COMMAND, [IntPtr]$id, [IntPtr]::Zero) }
+function Invoke-FkMenu($proc, [int]$id) {
+	# Process.MainWindowHandle can read 0 for a moment while dialogs open and close.
+	$end = [DateTime]::Now.AddSeconds(10)
+	do { $proc.Refresh(); $main = $proc.MainWindowHandle; if ($main -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 100 } while ([DateTime]::Now -lt $end -and -not $proc.HasExited)
+	if ($main -eq [IntPtr]::Zero) { throw "process $($proc.Id) has no main window (exited: $($proc.HasExited))" }
+	[void][FkTestUi]::PostMessage($main, $WM_COMMAND, [IntPtr]$id, [IntPtr]::Zero)
+}
 function Wait-FkText([IntPtr]$dlg, [int]$id, [string]$pattern, [int]$ms = 15000) {
 	$end = [DateTime]::Now.AddMilliseconds($ms)
 	do { $t = Get-FkText $dlg $id; if ($t -match $pattern) { return $t }; Start-Sleep -Milliseconds 200 } while ([DateTime]::Now -lt $end)

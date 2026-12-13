@@ -27,8 +27,9 @@
 #include <wolfssl/options.h>
 #if !defined(WOLFSSL_TLS13) || !defined(WOLFSSL_DTLS13) || !defined(WOLFSSL_DTLS_MTU) || !defined(WOLFSSL_HAVE_MLKEM) || \
     !defined(HAVE_CURVE25519) || !defined(HAVE_AESGCM) || !defined(HAVE_CHACHA) || !defined(WOLFSSL_SHA384) || \
-    !defined(WOLFSSL_CERT_GEN) || !defined(WOLFSSL_KEY_GEN) || !defined(OPENSSL_EXTRA) || !defined(HAVE_SNI) || !defined(WOLFSSL_SYS_CA_CERTS)
-#error FCEUXK netplay needs wolfSSL with TLS 1.3, DTLS 1.3 (MTU), ML-KEM, X25519, AES-GCM, ChaCha20, SHA-384, certificate and key generation, SNI, system CA certificates and OPENSSL_EXTRA (see scripts/build-wolfssl.ps1).
+    !defined(WOLFSSL_CERT_GEN) || !defined(WOLFSSL_KEY_GEN) || !defined(OPENSSL_EXTRA) || !defined(HAVE_SNI) || !defined(WOLFSSL_SYS_CA_CERTS) || \
+    !defined(WOLFSSL_TICKET_NONCE_MALLOC)
+#error FCEUXK netplay needs wolfSSL with TLS 1.3, DTLS 1.3 (MTU), ML-KEM, X25519, AES-GCM, ChaCha20, SHA-384, certificate and key generation, SNI, system CA certificates, OPENSSL_EXTRA and WOLFSSL_TICKET_NONCE_MALLOC (see scripts/build-wolfssl.ps1).
 #endif
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/asn_public.h>
@@ -206,7 +207,9 @@ int AlgorithmOrder(const Choice* choices, int count, int* order, int& preferred)
 std::string ErrorText(int code) {
 	char text[96];
 	wolfSSL_ERR_error_string_n(static_cast<unsigned long>(code), text, sizeof(text));
-	return text;
+	char number[24];
+	snprintf(number, sizeof(number), ", %d", code);
+	return std::string(text) + number;
 }
 
 class WolfLink;

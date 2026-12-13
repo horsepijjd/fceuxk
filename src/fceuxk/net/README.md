@@ -32,7 +32,9 @@ Only include `net.h` and `rollback.h` from GUI code.
   the same feature set; `OFF` uses a system wolfSSL found as a CMake package (`wolfssl::wolfssl`)
   or through pkg-config. `tls.cpp` refuses to compile against a wolfSSL that lacks TLS 1.3,
   DTLS 1.3, ML-KEM, X25519, AES-GCM, ChaCha20, SHA-384, certificate/key generation, SNI, system CA
-  loading or `OPENSSL_EXTRA`.
+  loading, `OPENSSL_EXTRA` or `WOLFSSL_TICKET_NONCE_MALLOC` (session ticket nonces longer than 8
+  bytes; rustls servers such as ZBattle II's TLS listener send 32-byte nonces, which wolfSSL's
+  default buffer rejects after the handshake).
 - Only `tls.cpp` includes wolfSSL headers and needs `FCEUXK_HAVE_WOLFSSL`. Without it the library
   still builds; `EncryptionAvailable()` is then false and Data/All are refused.
 - Tests: `tests/fceuxk-net/build.ps1 -Platform x64 -Run` (Windows) and
@@ -241,7 +243,9 @@ ends the game for everyone; with late join their port reads 0 and `RosterChanged
 
 Hosting: set `Setup::directory` (and `directoryTls`). The session publishes the game on its own
 thread and keeps it alive (`PING`, `COUNT <players>`); `LobbyInfo::directoryStatus` reports
-progress. The listing is removed when the game starts or the session closes. Encrypted games must
+progress. The listing is removed when the game starts or the session closes; a game that allows
+late joins stays listed while it runs, with its player count, because ZBattle II lists games
+with open seats. Encrypted games must
 use the TLS directory. The directory only accepts game ports from 1024 up.
 
 Listing:

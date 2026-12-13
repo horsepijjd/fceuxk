@@ -75,7 +75,10 @@ $options = @(
     '-DWOLFSSL_AESGCM=yes', '-DWOLFSSL_SHA384=yes', '-DWOLFSSL_CHACHA=yes', '-DWOLFSSL_POLY1305=yes',
     '-DWOLFSSL_KEYGEN=yes', '-DWOLFSSL_CERTGEN=yes', '-DWOLFSSL_OPENSSLEXTRA=yes',
     '-DWOLFSSL_SESSION_TICKET=yes', '-DWOLFSSL_SNI=yes', '-DWOLFSSL_IP_ALT_NAME=yes',
-    '-DWOLFSSL_SYS_CA_CERTS=yes'
+    '-DWOLFSSL_SYS_CA_CERTS=yes',
+    # Session ticket nonces of any length: rustls (ZBattle II's TLS listener) sends 32-byte nonces,
+    # which the default 8-byte buffer rejects (INVALID_PARAMETER after the handshake).
+    '-DWOLFSSL_TICKET_NONCE_MALLOC=yes'
 )
 
 $script = Join-Path $work 'build.cmd'
