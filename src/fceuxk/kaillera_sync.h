@@ -108,6 +108,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -252,7 +253,7 @@ private:
 		std::vector<uint8_t> settings;
 		bool hasBattery;
 		std::vector<uint8_t> battery;   // still compressed
-		Hello() : done(false), allowState(false), hasRom(false), hasBattery(false) {}
+		Hello() : done(false), allowState(false), hasRom(false), hasBattery(false) { memset(rom, 0, sizeof(rom)); }
 	};
 
 	void BuildSend(uint8_t *out, uint8_t pad);
