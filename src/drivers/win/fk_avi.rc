@@ -1,0 +1,25 @@
+// FCEUXK Advanced AVI Options dialog.
+
+#include <windows.h>
+#include "fk_avi_resource.h"
+
+#ifndef IDC_STATIC
+#define IDC_STATIC (-1)
+#endif
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_FK_AVI_ADVANCED DIALOGEX 0, 0, 236, 126
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Advanced AVI Options"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    CONTROL         "&OpenDML (AVI 2.0, one file for long recordings)",IDC_FK_AVI_OPENDML,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,8,220,12
+    LTEXT           "When off, recordings split near 2 GB into name_part2.avi, ...",IDC_STATIC,20,21,208,9
+    CONTROL         "&ACM audio compression (choose the codec when recording)",IDC_FK_AVI_ACM,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,36,220,12
+    CONTROL         "Use &dwStart for codec delay",IDC_FK_AVI_DWSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,52,220,12
+    LTEXT           "When off, the first frame is held to cover the delay.",IDC_STATIC,20,65,208,9
+    LTEXT           "Changes apply to the next recording.",IDC_FK_AVI_NOTE,8,84,220,9
+    DEFPUSHBUTTON   "OK",IDOK,124,104,50,14
+    PUSHBUTTON      "Cancel",IDCANCEL,178,104,50,14
+END

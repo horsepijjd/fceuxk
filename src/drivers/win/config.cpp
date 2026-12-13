@@ -37,6 +37,7 @@
 extern CFGSTRUCT NetplayConfig[];
 extern CFGSTRUCT InputConfig[];
 extern CFGSTRUCT HotkeyConfig[];
+extern CFGSTRUCT FkAviConfig[];
 extern int frameAdvance_Delay;
 extern int EnableAutosave, AutosaveQty, AutosaveFrequency;
 extern int AFon, AFoff, AutoFireOffset;
@@ -270,6 +271,7 @@ static CFGSTRUCT fceuconfig[] =
 	ADDCFGSTRUCT(NetplayConfig),
 	ADDCFGSTRUCT(InputConfig),
 	ADDCFGSTRUCT(HotkeyConfig),
+	ADDCFGSTRUCT(FkAviConfig),
 
 	AC(frame_display),
 	AC(rerecord_display),

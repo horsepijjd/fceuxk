@@ -86,6 +86,8 @@ extern TASEDITOR_WINDOW taseditorWindow;
 extern PLAYBACK playback;
 
 #include "Win32InputBox.h"
+#include "fceuxk_resource.h"
+#include "fk_avi.h"
 extern int32 fps_scale_unpaused;
 
 //extern void ToggleFullscreen();
@@ -1905,6 +1907,9 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 				FCEUI_SetAviDisableMovieMessages(AVIdisableMovieMessages);
 				break;
 			}
+			case ID_FK_AVI_ADVANCED:
+				FkAviShowAdvancedOptions(hWnd);
+				break;
 			case FCEUX_CONTEXT_SCREENSHOT:
 			case ID_FILE_SCREENSHOT:
 				FCEUI_SaveSnapshot(); 
