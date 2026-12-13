@@ -433,7 +433,7 @@ static void TestGame(int n, int delay)
 				Check(c->core.chats.empty(), tag + "own chat echo hidden");
 			else
 				Check(c->core.chats.size() == 1 && c->core.chats[0].player == n &&
-					c->core.chats[0].text == "hello from the last player" && c->core.chats[0].name == talker->nick,
+					c->core.chats[0].text == "hello from the last player" && c->core.chats[0].name == Fmt("Name%d", n),
 					tag + Fmt("client %d receives the chat line from player %d", (int)i, n));
 		}
 		// Snes9x++ data sentinels and other "\r\n" lines stay hidden.

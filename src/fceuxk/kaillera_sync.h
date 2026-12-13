@@ -254,5 +254,7 @@ std::string FK_KailleraStatusText(void);
 // Text and nicknames must be UTF-8.
 void FK_KailleraReceiveChat(const char *nick, const char *text);
 void FK_KailleraPlayerDropped(const char *nick, int player);
+// Automated tests: a non-zero seed replaces the local pad with a pseudo-random pattern.
+void FK_KailleraSetTestInput(uint32_t seed);
 
 #endif

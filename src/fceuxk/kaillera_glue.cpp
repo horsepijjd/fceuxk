@@ -63,6 +63,18 @@ std::mutex eventMutex;
 std::vector<Event> events;
 
 const std::chrono::seconds kInputTimeout(30);
+uint32_t testSeed = 0;
+uint32_t testFrame = 0;
+
+uint8_t TestPad(void)
+{
+	// Changes every 8 frames; Start and Select stay released.
+	uint32_t x = testSeed ^ ((testFrame++ / 8) * 0x9E3779B9u);
+	x ^= x >> 16;
+	x *= 0x85EBCA6Bu;
+	x ^= x >> 13;
+	return (uint8_t)(x & 0xF3);
+}
 
 void Drain()
 {
@@ -91,6 +103,8 @@ void Drain()
 void Exchange(uint8_t localPad, uint8_t joy[4], void *)
 {
 	Drain();
+	if (testSeed)
+		localPad = TestPad();
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 	while (sync.Active())
 	{
@@ -305,6 +319,12 @@ void FK_KailleraReceiveChat(const char *nick, const char *text)
 	std::lock_guard<std::mutex> lock(eventMutex);
 	if (events.size() < 256)
 		events.push_back(e);
+}
+
+void FK_KailleraSetTestInput(uint32_t seed)
+{
+	testSeed = seed;
+	testFrame = 0;
 }
 
 void FK_KailleraPlayerDropped(const char *nick, int player)

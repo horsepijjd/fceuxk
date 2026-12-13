@@ -593,7 +593,9 @@ void FK_KSync::HandleChat(const char *nick, const char *text)
 	}
 	if (player > FK_MAX_PLAYERS)
 		player = 0;
-	core->ChatReceive(player, who.c_str(), text);
+	// Peers show the name from the player's game setup (the one in the movie authors).
+	const std::string shown = player >= 1 && !names[player - 1].empty() ? names[player - 1] : who;
+	core->ChatReceive(player, shown.c_str(), text);
 }
 
 bool FK_KSync::SendChat(const char *text)

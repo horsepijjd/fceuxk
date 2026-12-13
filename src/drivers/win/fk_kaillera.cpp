@@ -196,12 +196,17 @@ static void UnloadApi(void)
 }
 
 // Asks the client's windows (top-level windows of this process created by the DLL) to close.
+// n02 draws its windows with JUCE: class "JUCE_<n>", no instance handle.
 static BOOL CALLBACK CloseClientWindow(HWND hwnd, LPARAM)
 {
 	DWORD pid = 0;
 	GetWindowThreadProcessId(hwnd, &pid);
-	if (pid == GetCurrentProcessId() && hwnd != hAppWnd &&
-		(HMODULE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE) == api.dll && IsWindowVisible(hwnd))
+	if (pid != GetCurrentProcessId() || hwnd == hAppWnd || !IsWindowVisible(hwnd))
+		return TRUE;
+	char cls[64];
+	if (!GetClassNameA(hwnd, cls, sizeof(cls)))
+		cls[0] = 0;
+	if ((HMODULE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE) == api.dll || !strncmp(cls, "JUCE_", 5))
 		PostMessage(hwnd, WM_CLOSE, 0, 0);
 	return TRUE;
 }
@@ -304,6 +309,9 @@ static void TraceOpen(void)
 	DWORD n = GetEnvironmentVariableA("FCEUXK_KAILLERA_TRACE", path, sizeof(path));
 	if (n > 0 && n < sizeof(path))
 		traceFile = fopen(path, "a");
+	char seed[16];
+	n = GetEnvironmentVariableA("FCEUXK_KAILLERA_TEST_INPUT", seed, sizeof(seed));
+	FK_KailleraSetTestInput(n > 0 && n < sizeof(seed) ? (uint32_t)strtoul(seed, NULL, 10) : 0);
 }
 
 static void TraceFrame(uint64_t frame)
@@ -315,6 +323,8 @@ static void TraceFrame(uint64_t frame)
 	if (FK_SessionCaptureBattery(battery) && !battery.empty())
 		crc = FK_Crc32(crc, &battery[0], battery.size());
 	fprintf(traceFile, "F %llu %08x\n", (unsigned long long)frame, crc);
+	if ((frame & 63) == 0)
+		fflush(traceFile);
 }
 
 static void TraceLine(const char *what, uint64_t frame)
@@ -416,11 +426,10 @@ static bool SameAsLoaded(const FK_RomEntry &entry)
 	return GameInfo && FK_RomGetLoaded(&loaded, false) && !memcmp(loaded.entry.sha256, entry.sha256, 32);
 }
 
-static int WINAPI GameCallback(char *game, int player, int numplayers)
+static int RunGameCallback(const std::string &title, int player, int numplayers)
 {
-	if (!game || inGame)
+	if (inGame)
 		return 0;
-	const std::string title = game;
 	if (title == kChatEntry || title == kAwayEntry)
 		return 0;   // chat rooms: the client handles them
 	std::map<std::string, FK_RomEntry>::const_iterator it = games.find(title);
@@ -473,18 +482,84 @@ static int WINAPI GameCallback(char *game, int player, int numplayers)
 	return 0;
 }
 
+// The game must run on FCEUX's thread (window, DirectX, emulator state). Kaillera clients call
+// gameCallback from the thread that called kailleraSelectServerDialog; if a client used another
+// thread, the request is handed to the main thread's message loop, which the client keeps running.
+namespace
+{
+#ifndef HWND_MESSAGE
+#define HWND_MESSAGE ((HWND)-3)
+#endif
+const UINT WM_FK_KAILLERA_RUN = WM_APP + 0x4A5;
+DWORD mainThreadId = 0;
+HWND messageWindow = NULL;
+
+struct RunRequest
+{
+	std::string game;
+	int player, players;
+	HANDLE picked, done;
+	volatile LONG state;   // 0 waiting, 1 taken by the main thread, 2 given up by the caller
+};
+}
+
+static LRESULT CALLBACK MessageWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	if (msg != WM_FK_KAILLERA_RUN)
+		return DefWindowProc(hwnd, msg, wParam, lParam);
+	RunRequest *r = (RunRequest *)lParam;
+	if (InterlockedCompareExchange(&r->state, 1, 0) != 0)
+	{
+		CloseHandle(r->picked);
+		CloseHandle(r->done);
+		delete r;   // the caller gave up
+		return 0;
+	}
+	SetEvent(r->picked);
+	RunGameCallback(r->game, r->player, r->players);
+	SetEvent(r->done);
+	return 0;
+}
+
+static int WINAPI GameCallback(char *game, int player, int numplayers)
+{
+	if (!game)
+		return 0;
+	if (GetCurrentThreadId() == mainThreadId || !messageWindow)
+		return RunGameCallback(game, player, numplayers);
+	RunRequest *r = new RunRequest;
+	r->game = game;
+	r->player = player;
+	r->players = numplayers;
+	r->picked = CreateEvent(NULL, TRUE, FALSE, NULL);
+	r->done = CreateEvent(NULL, TRUE, FALSE, NULL);
+	r->state = 0;
+	PostMessage(messageWindow, WM_FK_KAILLERA_RUN, 0, (LPARAM)r);
+	if (WaitForSingleObject(r->picked, 15000) != WAIT_OBJECT_0 && InterlockedCompareExchange(&r->state, 2, 0) == 0)
+	{
+		api.endGame();
+		return 0;   // the main thread is not processing messages; it frees the request if it ever does
+	}
+	WaitForSingleObject(r->done, INFINITE);
+	CloseHandle(r->picked);
+	CloseHandle(r->done);
+	delete r;
+	return 0;
+}
 // ---- tests: FCEUXK_KAILLERA_SMOKE=<report file> --------------------------------------------------
 // Netplay > Kaillera... loads the DLL, reports kailleraGetVersion and the game list given to
 // kailleraSetInfos, then (if FCEUXK_KAILLERA_SMOKE_DIALOG=1) opens the client window and closes
 // it after two seconds the way a deferred exit does.
 static FILE *smokeFile = NULL;
 
-static void CALLBACK SmokeCloseTimer(HWND, UINT, UINT_PTR id, DWORD)
+// Runs on its own thread: the client's modal loop does not dispatch FCEUXK's timers.
+static DWORD WINAPI SmokeCloseThread(LPVOID)
 {
-	KillTimer(NULL, id);
+	Sleep(2000);
 	if (smokeFile)
 		fprintf(smokeFile, "main window enabled while the client is open: %d\n", IsWindowEnabled(hAppWnd) ? 1 : 0);
 	CloseClientWindows();
+	return 0;
 }
 
 static bool SmokeMode(char *path, size_t size)
@@ -542,10 +617,16 @@ static void OpenClient(HWND hWnd)
 				fprintf(smokeFile, "game: %s\n", p);
 			fprintf(smokeFile, "server label: %s\n", ServerLabel().c_str());
 		}
+		// 0: list only; 1: open the window and close it after two seconds; 2: open it (the test closes FCEUXK).
 		char dialog[8];
-		showDialog = GetEnvironmentVariableA("FCEUXK_KAILLERA_SMOKE_DIALOG", dialog, sizeof(dialog)) == 1 && dialog[0] == '1';
-		if (showDialog)
-			SetTimer(NULL, 0, 2000, SmokeCloseTimer);
+		const bool mode = GetEnvironmentVariableA("FCEUXK_KAILLERA_SMOKE_DIALOG", dialog, sizeof(dialog)) == 1;
+		showDialog = mode && (dialog[0] == '1' || dialog[0] == '2');
+		if (mode && dialog[0] == '1')
+		{
+			HANDLE thread = CreateThread(NULL, 0, SmokeCloseThread, NULL, 0, NULL);
+			if (thread)
+				CloseHandle(thread);
+		}
 	}
 	if (showDialog)
 	{
@@ -623,6 +704,17 @@ static bool InsertAfter(HMENU menu)
 
 void FK_KailleraWinInitMenu(HMENU menu)
 {
+	mainThreadId = GetCurrentThreadId();
+	if (!messageWindow)
+	{
+		WNDCLASSA wc;
+		memset(&wc, 0, sizeof(wc));
+		wc.lpfnWndProc = MessageWindowProc;
+		wc.hInstance = fceu_hInstance;
+		wc.lpszClassName = "FCEUXKKailleraMessages";
+		RegisterClassA(&wc);
+		messageWindow = CreateWindowA("FCEUXKKailleraMessages", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, fceu_hInstance, NULL);
+	}
 	if (menu && GetMenuState(menu, ID_FK_KAILLERA_OPTIONS, MF_BYCOMMAND) == (UINT)-1)
 		InsertAfter(menu);
 }
