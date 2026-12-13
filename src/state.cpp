@@ -700,7 +700,7 @@ int FCEUSS_LoadFP_old(EMUFILE* is, ENUM_SSLOADPARAMS params)
 	return(x);
 }
 
-#ifdef __QT_DRIVER__
+#if defined(__QT_DRIVER__) && defined(__FCEU_QNETWORK_ENABLE__)
 // Qt Driver NetPlay state load handler. This is to control state loading
 // during netplay, only hosts can load states and clients can request loads.
 bool NetPlayStateLoadReq(EMUFILE* is);
@@ -738,7 +738,7 @@ bool FCEUSS_LoadFP(EMUFILE* is, ENUM_SSLOADPARAMS params)
 		return ret;
 	}
 
-#ifdef __QT_DRIVER__
+#if defined(__QT_DRIVER__) && defined(__FCEU_QNETWORK_ENABLE__)
 	if ( NetPlayStateLoadReq(is) )
 	{
 		return false;

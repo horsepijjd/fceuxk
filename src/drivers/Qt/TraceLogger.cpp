@@ -61,7 +61,9 @@
 #include "common/os_utils.h"
 #include "utils/StringBuilder.h"
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 #include "Qt/NetPlay.h"
+#endif
 #include "Qt/ConsoleDebugger.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/ConsoleUtilities.h"
@@ -1239,10 +1241,12 @@ void FCEUD_FlushTrace()
 //----------------------------------------------------
 void FCEUD_TraceInstruction(uint8 *opcode, int size)
 {
+#ifdef __FCEU_QNETWORK_ENABLE__
 	if (NetPlayActive())
 	{
 		NetPlayTraceInstruction(opcode, size);
 	}
+#endif
 
 	if (!logging)
 		return;

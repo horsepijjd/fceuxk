@@ -37,6 +37,9 @@ endif()
 
 option(FCEU_PROFILER_ENABLE "Enable the built-in FCEU performance profiler (near-zero cost while not capturing)" ON)
 option(FCEU_TEST_SERVER "Enable the opt-in Qt GUI test server" OFF)
+# FCEUXK replaces FCEUX's Qt NetPlay (drivers/Qt/NetPlay.cpp) with its own netplay protocol.
+# The stock implementation stays in the tree but is only built when this is ON.
+option(FCEU_QT_NETPLAY "Build FCEUX's stock Qt NetPlay (replaced by FCEUXK netplay)" OFF)
 set(FCEUX_TEST_ROM_DIR "" CACHE PATH "Directory containing external FCEUX test ROMs")
 
 if (FCEU_TEST_SERVER)
@@ -82,7 +85,9 @@ if ( ${QT} EQUAL 6 )
 
 	if (${Qt6Network_FOUND})
 		message( STATUS "Qt6 Network Module Found")
-		add_definitions( -D__FCEU_QNETWORK_ENABLE__ )
+		if (FCEU_QT_NETPLAY)
+			add_definitions( -D__FCEU_QNETWORK_ENABLE__ )
+		endif()
 	else()
 		message( STATUS "Qt6 Network Module Not Found")
 	endif()
@@ -113,7 +118,9 @@ else()
 
 	if (${Qt5Network_FOUND})
 		message( STATUS "Qt5 Network Module Found")
-		add_definitions( -D__FCEU_QNETWORK_ENABLE__ )
+		if (FCEU_QT_NETPLAY)
+			add_definitions( -D__FCEU_QNETWORK_ENABLE__ )
+		endif()
 	else()
 		message( STATUS "Qt5 Network Module Not Found")
 	endif()
@@ -763,7 +770,8 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GamePadNavigator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/sdl-throttle.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/unix-netplay.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/NetPlay.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkCore.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkDialogs.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRecord.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRiffViewer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/avi/avi-utils.cpp
@@ -790,6 +798,10 @@ set(SRC_DRIVERS_SDL
 )
 
 set(SOURCES ${SRC_CORE} ${SRC_DRIVERS_COMMON} ${SRC_DRIVERS_SDL})
+if (FCEU_QT_NETPLAY AND ${${Qt}Network_FOUND})
+	message( STATUS "FCEUX stock Qt NetPlay: enabled")
+	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/NetPlay.cpp)
+endif()
 if (FCEU_TEST_SERVER)
 	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/TestServer.cpp)
 endif()

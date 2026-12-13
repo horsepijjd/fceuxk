@@ -128,7 +128,11 @@
 #include "Qt/RamSearch.h"
 #include "Qt/keyscan.h"
 #include "Qt/nes_shm.h"
+#ifdef __FCEU_QNETWORK_ENABLE__
 #include "Qt/NetPlay.h"
+#endif
+#include "Qt/FkCore.h"
+#include "../../fceuxk/session.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
 
 #ifdef __APPLE__
@@ -497,7 +501,9 @@ consoleWin_t::~consoleWin_t(void)
 	QtScriptManager::destroy();
 #endif
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 	NetPlayCloseSession();
+#endif
 
 	// The closeApp function call stops all threads.
 	// Calling quit on threads should not happen here. 
@@ -1082,6 +1088,9 @@ void consoleWin_t::initHotKeys(void)
 	// A ROM given on the command line loads before these shortcuts exist
 	updateFamilyKeyboardShortcuts();
 
+	// FCEUXK: chat hotkey and chat prompt keyboard routing
+	FkQtInitHotKeys( this );
+
 	connect( Hotkeys[ HK_SPEED_QUARTER ].getShortcut(), &QShortcut::activated, [] { CustomEmulationSpeed(  25); } );
 	connect( Hotkeys[ HK_SPEED_HALF    ].getShortcut(), &QShortcut::activated, [] { CustomEmulationSpeed(  50); } );
 	connect( Hotkeys[ HK_SPEED_NORMAL  ].getShortcut(), &QShortcut::activated, [] { CustomEmulationSpeed( 100); } );
@@ -1157,7 +1166,12 @@ void consoleWin_t::createMainMenu(void)
 	emuMenu     = menubar->addMenu(tr("&Emulation"));
 	toolsMenu   = menubar->addMenu(tr("&Tools"));
 	debugMenu   = menubar->addMenu(tr("&Debug"));
+#ifdef __FCEU_QNETWORK_ENABLE__
 	netPlayMenu = menubar->addMenu(tr("&NetPlay"));
+#else
+	netPlayMenu = nullptr;   // FCEUXK: the stock Qt NetPlay is replaced by the Netplay menu below
+#endif
+	fkNetplayMenu = menubar->addMenu(tr("Net&play"));
 	helpMenu    = menubar->addMenu(tr("&Help"));
 
 	//-----------------------------------------------------------------------
@@ -2105,6 +2119,7 @@ void consoleWin_t::createMainMenu(void)
 
 	//-----------------------------------------------------------------------
 	// NetPlay
+#ifdef __FCEU_QNETWORK_ENABLE__
 
 	connect( netPlayMenu, SIGNAL(aboutToShow(void)), this, SLOT(mainMenuOpen(void)) );
 	connect( netPlayMenu, SIGNAL(aboutToHide(void)), this, SLOT(mainMenuClose(void)) );
@@ -2171,6 +2186,11 @@ void consoleWin_t::createMainMenu(void)
 
 
 	//netPlayMenu->setEnabled(false);
+#endif
+
+	//-----------------------------------------------------------------------
+	// FCEUXK Netplay
+	FkQtBuildNetplayMenu( this, fkNetplayMenu );
 	//-----------------------------------------------------------------------
 	// Tools
 
@@ -2714,9 +2734,13 @@ void consoleWin_t::onHardcoreChanged(bool active)
 		}
 	}
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 	netPlayMenu->setEnabled( !active );
+#endif
 	onNetPlayChange();
+	FkQtOnHardcoreChanged( active );
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 	if ( active )
 	{
 		// Not from inside this call, which runs with the emulator lock held: a session is torn down with it released.
@@ -2734,6 +2758,7 @@ void consoleWin_t::onHardcoreChanged(bool active)
 			if ( NetPlayClientStatusDialog::GetInstance() ) NetPlayClientStatusDialog::GetInstance()->close();
 		}, Qt::QueuedConnection );
 	}
+#endif
 	if ( active && (GameInfo != nullptr) )
 	{
 		// Back to normal speed, which is the only one allowed.
@@ -3541,6 +3566,7 @@ void consoleWin_t::closeROMCB(void)
 		return;
 	}
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 	if (isNetPlayClient())
 	{
 		QString msgBoxTxt = tr("Unloading ROM will cause a disconnect from the current netplay session.\n\nDo you want to continue with unloading and disconnection?");
@@ -3552,6 +3578,7 @@ void consoleWin_t::closeROMCB(void)
 		}
 		NetPlayCloseSession();
 	}
+#endif
 
 	FCEU_WRAPPER_SCOPED_LOCK();
 	CloseGame();
@@ -4158,20 +4185,25 @@ void consoleWin_t::openPaletteEditorWin(void)
 
 void consoleWin_t::openNetPlayHostWindow(void)
 {
+#ifdef __FCEU_QNETWORK_ENABLE__
 	//printf("Open NetPlay Host Window\n");
 	
 	openNetPlayHostDialog(this);
+#endif
 }
 
 void consoleWin_t::openNetPlayJoinWindow(void)
 {
+#ifdef __FCEU_QNETWORK_ENABLE__
 	//printf("Open NetPlay Join Window\n");
 	
 	openNetPlayJoinDialog(this);
+#endif
 }
 
 void consoleWin_t::openNetPlayStatusWindow(void)
 {
+#ifdef __FCEU_QNETWORK_ENABLE__
 	//printf("Open NetPlay Status Window\n");
 
 	if (isNetPlayHost())
@@ -4182,11 +4214,14 @@ void consoleWin_t::openNetPlayStatusWindow(void)
 	{
 		openNetPlayClientStatusDialog(this);
 	}
+#endif
 }
 
 void consoleWin_t::closeNetPlaySession(void)
 {
+#ifdef __FCEU_QNETWORK_ENABLE__
 	NetPlayCloseSession();
+#endif
 }
 
 void consoleWin_t::openAviRiffViewer(void)
@@ -4590,6 +4625,11 @@ void consoleWin_t::setRegion(int region)
 	{
 		return;
 	}
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( (region != FCEUI_GetRegion()) && !FK_SettingsChangeAllowed() )
+	{
+		return;
+	}
 	g_config->setOption ("SDL.PAL", region);
 	g_config->save ();
 
@@ -4623,6 +4663,8 @@ void consoleWin_t::setRegionDendy(void)
 
 void consoleWin_t::setRamInit0(void)
 {
+	if ( !FkQtRamInitChangeAllowed( ramInit, 0 ) )
+		return;
 	RAMInitOption = 0;
 
 	g_config->setOption ("SDL.RamInitMethod", RAMInitOption);
@@ -4631,6 +4673,8 @@ void consoleWin_t::setRamInit0(void)
 
 void consoleWin_t::setRamInit1(void)
 {
+	if ( !FkQtRamInitChangeAllowed( ramInit, 1 ) )
+		return;
 	RAMInitOption = 1;
 
 	g_config->setOption ("SDL.RamInitMethod", RAMInitOption);
@@ -4639,6 +4683,8 @@ void consoleWin_t::setRamInit1(void)
 
 void consoleWin_t::setRamInit2(void)
 {
+	if ( !FkQtRamInitChangeAllowed( ramInit, 2 ) )
+		return;
 	RAMInitOption = 2;
 
 	g_config->setOption ("SDL.RamInitMethod", RAMInitOption);
@@ -4647,6 +4693,8 @@ void consoleWin_t::setRamInit2(void)
 
 void consoleWin_t::setRamInit3(void)
 {
+	if ( !FkQtRamInitChangeAllowed( ramInit, 3 ) )
+		return;
 	RAMInitOption = 3;
 
 	g_config->setOption ("SDL.RamInitMethod", RAMInitOption);
@@ -4659,6 +4707,13 @@ void consoleWin_t::toggleGameGenie(bool checked)
 
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
+	// FCEUXK: synchronized with player 1 during online sessions
+		if ( !FK_SettingsChangeAllowed() )
+		{
+			g_config->getOption ("SDL.GameGenie", &gg_enabled);
+			FkQtSetChecked( gameGenieAct, gg_enabled != 0 );
+			return;
+		}
 		g_config->getOption ("SDL.GameGenie", &gg_enabled);
 		g_config->setOption ("SDL.GameGenie", !gg_enabled);
 		g_config->save ();
@@ -5885,7 +5940,9 @@ void consoleWin_t::updatePeriodic(void)
 		closeRequested = false;
 	}
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 	NetPlayPeriodicUpdate();
+#endif
 
 	updateCounter++;
 
@@ -5897,6 +5954,7 @@ void consoleWin_t::updatePeriodic(void)
 
 void consoleWin_t::onNetPlayChange(void)
 {
+#ifdef __FCEU_QNETWORK_ENABLE__
 	const bool netPlayactv = NetPlayActive();
 	const bool hardcore = FCEU_HardcoreActive();
 
@@ -5919,6 +5977,7 @@ void consoleWin_t::onNetPlayChange(void)
 		netPlayClientStatAct->setEnabled(false);
 		netPlayClientStatAct->setVisible(false);
 	}
+#endif
 }
 
 emulatorThread_t::emulatorThread_t( QObject *parent )

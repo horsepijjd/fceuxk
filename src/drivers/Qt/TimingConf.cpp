@@ -46,6 +46,8 @@
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/TimingConf.h"
+#include "Qt/FkCore.h"
+#include "../../fceuxk/session.h"
 #include "Qt/ConsoleUtilities.h"
 
 //----------------------------------------------------------------------------
@@ -681,6 +683,12 @@ void TimingConfDialog_t::updateTimingMech(void)
 void TimingConfDialog_t::overclockingToggled(bool on)
 {
 	FCEU_WRAPPER_SCOPED_LOCK();
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( !FK_SettingsChangeAllowed() )
+	{
+		FkQtSetChecked( ppuOverClockBox, overclock_enabled != 0 );
+		return;
+	}
 	if ( !newppu )
 	{
 		overclock_enabled = on;
@@ -691,6 +699,12 @@ void TimingConfDialog_t::overclockingToggled(bool on)
 void TimingConfDialog_t::postRenderChanged(int value)
 {
 	FCEU_WRAPPER_SCOPED_LOCK();
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( !FK_SettingsChangeAllowed() )
+	{
+		FkQtSetValue( postRenderBox, postrenderscanlines );
+		return;
+	}
 	postrenderscanlines = value;
 	g_config->setOption("SDL.PostRenderScanlines", postrenderscanlines );
 	//printf("Post Render %i\n", postrenderscanlines );
@@ -699,6 +713,12 @@ void TimingConfDialog_t::postRenderChanged(int value)
 void TimingConfDialog_t::vblankScanlinesChanged(int value)
 {
 	FCEU_WRAPPER_SCOPED_LOCK();
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( !FK_SettingsChangeAllowed() )
+	{
+		FkQtSetValue( vblankScanlinesBox, vblankscanlines );
+		return;
+	}
 	vblankscanlines = value;
 	g_config->setOption("SDL.VBlankScanlines", vblankscanlines );
 	//printf("Vblank Scanlines %i\n", vblankscanlines );
@@ -707,6 +727,12 @@ void TimingConfDialog_t::vblankScanlinesChanged(int value)
 void TimingConfDialog_t::no7bitChanged(bool value)
 {
 	FCEU_WRAPPER_SCOPED_LOCK();
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( !FK_SettingsChangeAllowed() )
+	{
+		FkQtSetChecked( no7bitSamples, skip_7bit_overclocking != 0 );
+		return;
+	}
 	skip_7bit_overclocking = (value);
 	g_config->setOption("SDL.Skip7bitOverClocking", skip_7bit_overclocking );
 	//printf("Skip 7-bit: %i\n", skip_7bit_overclocking );

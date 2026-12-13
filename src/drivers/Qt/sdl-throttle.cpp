@@ -21,7 +21,9 @@
 /// \brief Handles emulation speed throttling using the SDL timing functions.
 
 #include "Qt/sdl.h"
+#ifdef __FCEU_QNETWORK_ENABLE__
 #include "Qt/NetPlay.h"
+#endif
 #include "Qt/throttle.h"
 #include "utils/timeStamp.h"
 
@@ -65,7 +67,9 @@ bool useIntFrameRate = false;
 static double frmRateAdjRatio = 1.000000f; // Frame Rate Adjustment Ratio
 extern bool turbo;
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 int NetPlayThrottleControl();
+#endif
 
 double getHighPrecTimeStamp(void)
 {
@@ -377,7 +381,11 @@ SpeedThrottle(void)
 {
 	bool isEmuPaused = FCEUI_EmulationPaused() ? true : false;
 	bool noWaitActive = (NoWaiting & 0x01) ? true : false;
+	#ifdef __FCEU_QNETWORK_ENABLE__
 	bool turboActive = (turbo || noWaitActive || NetPlaySkipWait());
+#else
+	bool turboActive = (turbo || noWaitActive);
+#endif
 
 	// If Emulator is paused, don't waste CPU cycles spinning on nothing.
 	if ( !isEmuPaused && ((g_fpsScale >= 32) || turboActive) )
@@ -512,7 +520,9 @@ SpeedThrottle(void)
 			//printf("Frame Delta: %f us   min:%f   max:%f \n", frameDelta * 1e6, frameDeltaMin * 1e6, frameDeltaMax * 1e6 );
 			//printf("Frame Sleep Time: %f   Target Error: %f us\n", time_left * 1e6, (cur_time - Nexttime) * 1e6 );
 		}
+#ifdef __FCEU_QNETWORK_ENABLE__
 		NetPlayThrottleControl();
+#endif
 
 		Lasttime = Nexttime;
 		Nexttime = Lasttime + DesiredFrameTime;
@@ -583,6 +593,7 @@ int CustomEmulationSpeed(int spdPercent)
    return 0;
 }
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 int NetPlayThrottleControl()
 {
 	NetPlayClient *client = NetPlayClient::GetInstance();
@@ -640,6 +651,7 @@ int NetPlayThrottleControl()
 
    return 0;
 }
+#endif
 
 
 /**

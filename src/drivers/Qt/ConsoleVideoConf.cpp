@@ -36,6 +36,8 @@
 #include "Qt/ConsoleWindow.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/ConsoleVideoConf.h"
+#include "Qt/FkCore.h"
+#include "../../fceuxk/session.h"
 #include "Qt/ConsoleViewerInterface.h"
 #include "Qt/nes_shm.h"
 #ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
@@ -1014,6 +1016,13 @@ void ConsoleVideoConfDialog_t::use_new_PPU_changed( bool value )
 {
 	bool reqNewPPU;
 
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( !FK_SettingsChangeAllowed() )
+	{
+		FkQtSetChecked( new_PPU_ena, newppu != 0 );
+		return;
+	}
+
 	reqNewPPU = value;
 
 	if ( reqNewPPU )
@@ -1098,6 +1107,14 @@ void ConsoleVideoConfDialog_t::intFrameRate_changed( bool value )
 //----------------------------------------------------
 void ConsoleVideoConfDialog_t::useSpriteLimitChanged( bool value )
 {
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( !FK_SettingsChangeAllowed() )
+	{
+		int limit = 0;
+		g_config->getOption("SDL.DisableSpriteLimit", &limit);
+		FkQtSetChecked( sprtLimCbx, limit != 0 );
+		return;
+	}
 	//printf("Value:%i \n", value );
 	g_config->setOption("SDL.DisableSpriteLimit", (value) );
 	g_config->save ();
@@ -1231,6 +1248,11 @@ void ConsoleVideoConfDialog_t::regionChanged(int index)
 		return;
 	}
 	region = regionSelect->itemData(index).toInt();
+	// FCEUXK: synchronized with player 1 during online sessions
+	if ( (region != actRegion) && !FK_SettingsChangeAllowed() )
+	{
+		return;
+	}
 
 	g_config->setOption ("SDL.PAL", region);
 	g_config->save ();

@@ -54,6 +54,7 @@
 #include "../../utils/xstring.h"
 #ifdef _S9XLUA_H
 #include "../../fceulua.h"
+#include "Qt/FkCore.h"
 #endif
 
 #include <cstring>
@@ -532,6 +533,12 @@ gamepad_function_key_t::~gamepad_function_key_t(void)
 void gamepad_function_key_t::sendKeyPressEvent(int idx)
 {
 	bool hasShortcut = false;
+
+	// FCEUXK: no hotkey actions while the chat prompt has the keyboard
+	if ( FkQtChatPromptActive() )
+	{
+		return;
+	}
 
 	if ( consoleWindow && ((hk[idx] == HK_OPEN_ROM) || (hk[idx] == HK_GAMEPAD_MENU)) )
 	{

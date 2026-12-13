@@ -810,11 +810,32 @@ Config::_loadFile(const char* fname)
 	return 0;
 }
 
+static void (*saveHookBefore)(Config *) = NULL;
+static void (*saveHookAfter)(Config *) = NULL;
+
+void
+Config::setSaveHooks(void (*before)(Config *), void (*after)(Config *))
+{
+	saveHookBefore = before;
+	saveHookAfter = after;
+}
+
 /**
  * Writes the configuration file with the current configuration settings.
  */
 int
 Config::save()
+{
+	if (saveHookBefore)
+		saveHookBefore(this);
+	const int result = _saveFile();
+	if (saveHookAfter)
+		saveHookAfter(this);
+	return result;
+}
+
+int
+Config::_saveFile()
 {
 #ifdef __QT_DRIVER__
 	std::ostringstream config;
