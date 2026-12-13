@@ -1,0 +1,124 @@
+# FCEUXK 0.1
+
+FCEUXK is FCEUX 2.8.1 with netplay, Kaillera, chat and automatic movies. The emulation core is unchanged FCEUX 2.8.1; the window title reads **FCEUXK 0.1 core 2.8.1**. Windows builds use FCEUX's Win32 interface. Linux and macOS builds use the Qt interface.
+
+The features come from two sibling projects by the same author: Snes9x++ (Kaillera, chat, Matterbridge, automatic movies, AVI recording) and VirtuaNES-K (native netplay, encryption, ZBattle II waiting games, the ROM database).
+
+## Netplay menu
+
+| Item | What it does |
+| --- | --- |
+| Network Play... | Host or join a native FCEUXK game |
+| Waiting Games... | Browse or publish games on a ZBattle II directory |
+| Encryption... | Encryption level and the connection report |
+| Kaillera... | Open the Kaillera client |
+| Disconnect | End the current native or Kaillera game |
+| Send Chat | Open the chat prompt (same as the chat hotkey) |
+| Matterbridge... | Bridge chat to IRC, Discord and other services |
+| Automatic Movies and Chat... | Recording and on-screen chat options |
+
+## Native netplay
+
+Open a ROM, then choose **Netplay > Network Play...**. The host picks **Host**, a port, **Max players** (2 to 4, including the host) and **TCP** or **UDP**, then presses **Start game** once players have joined. Guests choose **Join**, enter the host's address and port, or pick a game under **Waiting games...**. Every player uses their local player 1 controls. One or two players use the standard controller ports, three or four use the Four Score. Your own input setup returns when the game ends.
+
+- **Rollback** applies your input at once and predicts the others' input. When a prediction is wrong, the emulator rewinds and replays the frames silently. Without rollback, the game waits for everyone's input and uses the input delay.
+- **Input delay** is shared by default. With three or four players the host can let each player choose their own. **Auto** uses the measured round trip. The dialog shows every player's ping.
+- **Spectators** can watch if the host allows it. A spectator receives confirmed frames only and starts from the host's state. **Allow joins while playing** lets players and spectators join a running game.
+- **ROM transfer** happens only when every party enables **Allow ROM transfer** and the guest has no matching ROM. Matching uses the ROM's SHA-256, so renamed files work. Received ROMs go in the `received` folder.
+- **Battery saves and states.** The host supplies the battery save at the start. **Start from current state** starts everyone from the host's current state. If everyone enables **Allow state transfer**, a state the host loads during play is loaded by every player at the same frame.
+- **Settings.** Settings that change emulation come from the host for the game and are restored afterwards: new or old PPU, region, overclocking, RAM initialization and seed, sprite limit and VS DIP switches. Cheats and Game Genie are off during an online game, and these settings cannot be changed until it ends. State loads through undo, the state recorder and autosave rewind are also refused.
+- **Save protection.** Only player 1 writes `.sav` and FDS saves. Other players keep the host's save in memory only. While a movie plays, saves are not written either.
+
+Peers must all run FCEUXK; stock FCEUX and VirtuaNES-K are refused with a message. Windows and Qt builds play together.
+
+### Encryption
+
+**Encryption...** offers three levels:
+
+| Level | What is encrypted |
+| --- | --- |
+| None | Nothing |
+| Data | ROM, battery saves, states, chat and setup messages. Controller frames are plaintext on a second connection. |
+| All | Everything |
+
+TCP uses TLS 1.3 and UDP uses DTLS 1.3, both through wolfSSL 5.9.4. Without **Force Encryption** the host's level applies. A player who forces a level sets it for everyone, and a player forcing a different level is refused.
+
+The host generates a self-signed certificate for each game, and guests trust it for that session. Joining from a TLS ZBattle II listing checks the host's certificate fingerprint. **Advanced...** lets you load your own PEM certificate (or full chain) and key, and set each cipher (AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305) and key exchange group (P-256 + ML-KEM-768, X25519 + ML-KEM-768, P-384 + ML-KEM-1024, X25519, P-256, P-384) to Allow, Prefer or Disallow. The hybrid P-256 + ML-KEM-768 group ranks first by default. Verification uses the system certificate store and the system random number generator.
+
+### Waiting games (ZBattle II)
+
+Enter the directory address in **Waiting Games...**. A host checks **List my game** to publish the game; guests press **Refresh** and **Join**. The plain directory port is TCP 7846. **TLS directory** uses TCP 7847 and a certificate the system trusts. **Data** and **All** games are listed only on a TLS directory. The directory checks the advertised game port over the game's own protocol, so forward that port when hosting behind a router.
+
+## Kaillera
+
+Choose **Netplay > Kaillera...**. On Windows this opens `kailleraclient.dll` (Open Kaillera n02 v0.18, shipped beside the exe). Qt builds have a built-in n02 client with Servers, Peer-to-Peer, Lobby and Game Room tabs. Both report the application name **FCEUXK 0.1** and use the same protocol, so Windows and Qt players can meet in one game.
+
+The game list comes from your ROM folder (default: FCEUX's ROMs folder). Titles come from the built-in No-Intro database; other ROMs show the file name and CRC32. The scan is cached in `rom-list.cache`. The ROM you have open is always listed, wherever it is.
+
+At the start of a game player 1's settings and battery save go to every player, and names are exchanged for the movie. When player 1 loads a state, every player loads it at the same frame unless someone turned off **Allow savestate transfers**. Transfers use one small fixed packet size for the whole game, the method Snes9x++ uses, because Kaillera servers handle changing or large packets badly. On a real network a 20–30 KB state can take about a minute.
+
+Your Kaillera nickname comes from `nick=` in `n02.ini` (beside the exe or in the ROM folder), then from the netplay nickname. The movie records the server name or address from `n02.ini` (Windows) or the built-in client (Qt).
+
+## Chat
+
+Press **T** (a mappable hotkey) or choose **Send Chat**. The prompt `>_` appears at the bottom of the game picture with a blinking cursor. **Enter** sends and **Esc** cancels. While you type, keys go to the prompt and not to the game or hotkeys. Lines wrap at word boundaries, stack above FCEUX's own counters and messages without covering them, and fade after about ten seconds. Chat is drawn into the NES picture, so it is native size at 1x and scales with the game.
+
+Offline, chat goes to the movie being recorded and to Matterbridge when it is enabled.
+
+## Automatic movies
+
+**Automatic Movies and Chat...** has separate switches for offline play, native netplay and Kaillera, plus **Record chat** and **Show live chat on screen**. Movies are ordinary `.fm2` files in the movie folder, named after the game and the time. Online movies start from a savestate and carry:
+
+- `comment author` with every player's name,
+- `comment kaillera server <name or address>` or `comment netplay <host address>`,
+- chat as standard `subtitle <frame> <name>: <message>` lines.
+
+Older FCEUX versions play these movies and show the chat as subtitles, and FCEUXK plays older movies unchanged. A synchronized state load closes the movie and starts a new segment.
+
+## Matterbridge
+
+Add an API account to a Matterbridge gateway, then enter the API URL, gateway name and optional token under **Matterbridge...**. Matterbridge works offline and when hosting native netplay; the host relays every player's chat. The token stays in memory only.
+
+```toml
+[api.fceuxk]
+BindAddress = "127.0.0.1:4242"
+Buffer = 100
+RemoteNickFormat = "{NICK}"
+
+[[gateway.inout]]
+account = "api.fceuxk"
+channel = "api"
+```
+
+## AVI recording (Windows)
+
+**File > AVI/Wav > Advanced AVI Options...** sets the next recording:
+
+- **OpenDML** (on by default) keeps long recordings in one AVI 2.0 file. Off, recordings split near 2 GB into `name_part2.avi` and so on.
+- **ACM compression** (on by default) opens the system audio codec selector. Off records PCM.
+- **Use dwStart** (on by default) compensates the measured audio codec delay with the video stream's start time. Off, the first frame is repeated instead.
+
+## ROM database
+
+The No-Intro dats for NES (Headered), Famicom Disk System and Famicom Network System, with aftermarket games included, are compiled into the executable as `src/fceuxk/romdb.bin`. Lookups use SHA-256 of the ROM file; FDS images are hashed without a 16-byte fwNES header. FDS entries the dat lists without a SHA-256 are matched by CRC32 and size.
+
+Dat-o-Matic downloads sit behind a terms page and the site bans automated clients, so the build does not download dats. Download the standard dats from [Dat-o-Matic](https://datomatic.no-intro.org) with aftermarket included and the other options at their defaults, and pass their folder to the build script.
+
+## Building
+
+Windows, with Visual Studio 2019:
+
+```powershell
+git submodule update --init third_party/wolfssl
+.\scripts\build-fceuxk.ps1 -DatDirectory C:\path\to\dats
+```
+
+The script rebuilds the ROM database, builds wolfSSL and FCEUXK for Win32 and x64, and writes `dist\fceuxk-0.1-win32.zip` and `dist\fceuxk-0.1-win64.zip`. Without `-DatDirectory` it looks in `romdb\dat` and the folder above the repository, and keeps the committed database if no dat is found.
+
+Linux and macOS use the Qt build, as for FCEUX, with the wolfSSL submodule initialized. The CMake options `FCEUXK_BUNDLED_WOLFSSL` (default on; off uses a system wolfSSL) and `FCEUXK_NATIVE_KAILLERA` (default on) control the new parts. libcurl is optional and enables Matterbridge over HTTPS and the Kaillera server list.
+
+Tests are under `tests/fceuxk` and `tests/fceuxk-net`. `run_selftest.ps1` runs the in-emulator self-test, and `run_netplay_e2e.ps1` and `run_kaillera_e2e.ps1` run several emulator instances against each other. The `.sh` scripts run the same checks for the Qt build.
+
+## License
+
+FCEUX is GPL-2.0-or-later. FCEUXK links wolfSSL, which is GPL-3.0-or-later, so FCEUXK binaries are distributed under GPL-3.0-or-later. Open Kaillera n02 is under the MIT-style license in `kaillera/OPEN-KAILLERA-LICENSE.txt`.
