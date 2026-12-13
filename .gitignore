@@ -51,3 +51,7 @@ fceux-net-server
 
 # typical CMake build directory
 /build
+
+# FCEUXK build outputs
+/dist/
+/romdb/dat/
