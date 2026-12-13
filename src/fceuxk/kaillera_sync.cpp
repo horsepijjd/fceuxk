@@ -160,12 +160,6 @@ bool FK_KSync::Start(const FK_KSyncTransport &t, FK_KSyncCore *c, const FK_KSync
 			err = "Could not read the game's settings or battery save.";
 			return false;
 		}
-		if (transport.chatSend)
-		{
-			char sentinel[8];
-			snprintf(sentinel, sizeof(sentinel), "\r\nFKN%d", options.localPlayer);
-			transport.chatSend(sentinel, transport.user);
-		}
 	}
 	return true;
 }
@@ -698,6 +692,19 @@ void FK_KSync::FinishStartup()
 		names[i] = hellos[i].name;
 		hellos[i] = Hello();
 	}
+	// Chat lines arrive with the sender's Kaillera nick; the hello name is that nick (n02.ini
+	// nick= or the native client's nick), so it maps chat to player numbers. A name two players
+	// share maps to nobody.
+	nickToPlayer.clear();
+	for (int i = 0; i < options.playerCount && i < FK_KSYNC_MAX_SLOTS; i++)
+	{
+		if (names[i].empty())
+			continue;
+		if (nickToPlayer.count(names[i]))
+			nickToPlayer[names[i]] = 0;
+		else
+			nickToPlayer[names[i]] = i + 1;
+	}
 	lastSync = SyncStats();
 	lastSync.startup = true;
 	lastSync.ticks = ticks;
@@ -731,9 +738,8 @@ void FK_KSync::HandleChat(const char *nick, const char *text)
 	const std::string who = nick ? nick : "";
 	if (text[0] == '\r' && text[1] == '\n')
 	{
-		// Hidden sentinel. "\r\nFKN<player>" maps the sender's Kaillera nick to a player number.
-		if (!strncmp(text + 2, "FKN", 3) && text[5] >= '1' && text[5] <= '8' && text[6] == 0)
-			nickToPlayer[who] = text[5] - '0';
+		// Data escapes, not chat for people: Snes9x++'s "\r\nDA..." and the "\r\nFKN<player>"
+		// lines of earlier FCEUXK builds. FCEUXK no longer sends any (n02 v0.18 shows them).
 		return;
 	}
 	int player = 0;
@@ -742,12 +748,9 @@ void FK_KSync::HandleChat(const char *nick, const char *text)
 		player = it->second;
 	if (options.localPlayer >= 1)
 	{
-		bool ownNickKnown = false;
-		for (it = nickToPlayer.begin(); it != nickToPlayer.end(); ++it)
-		{
-			if (it->second == options.localPlayer)
-				ownNickKnown = true;
-		}
+		const bool ownNickKnown = !names[options.localPlayer - 1].empty() &&
+			nickToPlayer.count(names[options.localPlayer - 1]) &&
+			nickToPlayer.find(names[options.localPlayer - 1])->second == options.localPlayer;
 		// The server echoes our own lines; FK_ChatSubmit already showed them.
 		for (size_t i = 0; i < sentChat.size(); i++)
 		{

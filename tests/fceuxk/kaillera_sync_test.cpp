@@ -153,10 +153,11 @@ struct Client
 	FakeCore core;
 	FK_KSync sync;
 	uint32_t calls;
+	int sentChat;         // chatSend calls
 	bool dropped;
 	bool dll;             // n02 v0.18 start-up window
 	std::vector<uint8_t> first;
-	Client() : server(NULL), index(0), player(0), calls(0), dropped(false), dll(false) {}
+	Client() : server(NULL), index(0), player(0), calls(0), sentChat(0), dropped(false), dll(false) {}
 };
 
 struct Server
@@ -249,6 +250,7 @@ static int PlayValuesCb(void *values, int size, void *user)
 static int ChatSendCb(const char *text, void *user)
 {
 	Client *c = (Client *)user;
+	c->sentChat++;
 	Server::PendingChat pc;
 	pc.from = c->index;
 	pc.text = text;
@@ -283,7 +285,7 @@ struct Game
 			c->server = &server;
 			c->index = i;
 			c->player = i < n ? i + 1 : 0;
-			c->nick = i < n ? Fmt("kaillera-nick-%d", i + 1) : "spectator";
+			c->nick = i < n ? Fmt("Name%d", i + 1) : "spectator";   // the Kaillera nick is the hello name
 			// Different local settings and saves: player 1's must win.
 			c->core.settings.assign(16, 0);
 			memcpy(&c->core.settings[0], "FKS\x01", 4);
@@ -411,7 +413,7 @@ static void TestGame(int n, int delay, int zeros = 0, unsigned dllMask = 0)
 		for (int p = 1; p <= n; p++)
 			Check(c->core.names[p] == Fmt("Name%d", p), who + Fmt("name of player %d", p));
 		Check(c->sync.StateTransfersAllowed(), who + "state transfers allowed");
-		Check(c->core.chats.empty(), who + "sentinels are hidden");
+		Check(c->core.chats.empty(), who + "no chat lines at startup");
 	}
 	Check(g.InSync(), tag + "identical state after startup");
 
@@ -463,6 +465,14 @@ static void TestGame(int n, int delay, int zeros = 0, unsigned dllMask = 0)
 		g.clients[0]->sync.HandleChat("someone", "\r\nDA0123");
 		Check(g.clients[0]->core.chats.size() == (n == 1 ? 0u : 1u), tag + "Snes9x++ sentinel hidden");
 		Check(!g.clients[0]->sync.SendChat("\r\nFKN3"), tag + "local sentinel-looking text refused");
+		// Earlier builds' "\r\nFKN<player>" lines are hidden; a nick no hello has is shown as it is.
+		g.clients[0]->sync.HandleChat("Name2", "\r\nFKN2");
+		g.clients[0]->sync.HandleChat("not-a-player", "hi");
+		const size_t before = n == 1 ? 0u : 1u;
+		Check(g.clients[0]->core.chats.size() == before + 1 && g.clients[0]->core.chats.back().player == 0 &&
+			g.clients[0]->core.chats.back().name == "not-a-player", tag + "unknown nick shown without a player number");
+		for (size_t i = 0; i < g.clients.size(); i++)
+			Check(g.clients[i]->sentChat == (g.clients[i] == talker ? 1 : 0), tag + Fmt("client %d sent only typed chat (no sentinel)", (int)i));
 	}
 
 	// Runtime state transfer: player 1 loads a state locally and sends it.

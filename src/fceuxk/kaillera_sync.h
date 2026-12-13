@@ -2,7 +2,7 @@
 // kailleraclient.dll backend and the Qt native n02 client, and its binding to the FCEUXK session.
 // Copyright (C) 2026 FCEUXK contributors. GPL-2.0-or-later (see COPYING).
 // The design (lockstep startup sync of names, settings and player 1's save, runtime savestate
-// transfer with a per-player veto, hidden chat sentinels) follows the Snes9x++ and VirtuaNES-K
+// transfer with a per-player veto, chat names) follows the Snes9x++ and VirtuaNES-K
 // Kaillera code by the same author; the wire format below is FCEUXK's own.
 //
 // How Kaillera clients and servers behave (measured, kspeed stream, December 2026)
@@ -93,10 +93,15 @@
 //     is complete every peer (player 1 too) loads it with FK_SessionApplyState, a new automatic
 //     movie segment starts, and the session returns to PLAYING.
 // Chat
-//   Ordinary text goes through kailleraChatSend. Messages starting with "\r\n" are never shown:
-//   FCEUXK sends "\r\nFKN<player>" once at game start so peers can map the Kaillera nick of a
-//   chat line to a player number ("\r\nDA..." from Snes9x++ is hidden as well). A mapped line is
-//   shown with that player's hello name (the name in the movie authors). A peer's own chat lines
+//   Ordinary text goes through kailleraChatSend; FCEUXK sends nothing else over chat. A line's
+//   Kaillera nick is mapped to a player number through the hello names (the hello name is the
+//   Kaillera nick: n02.ini nick= for the DLL, the login nick for the native client); a nick two
+//   players share, or one no hello has, is shown as it is, without a player number. Lines
+//   starting with "\r\n" are data escapes and never shown ("\r\nDA..." from Snes9x++,
+//   "\r\nFKN<player>" from earlier FCEUXK builds, which these builds still accept: chat then
+//   shows the Kaillera nick). There is no hidden chat line for the DLL: n02 v0.18 shows every
+//   game chat line in its room window, "\r\nDA" included (tests/fceuxk/realdll/n02_chat_hide.ps1),
+//   so mapping by chat sentinels would put a visible line in every n02 window. A peer's own chat lines
 //   echoed by the server are not shown twice. Text on the wire is 8-bit: the Win32 backend sends
 //   the ANSI code page (what the n02 window shows) and accepts UTF-8 or ANSI.
 // Ports: a native client (Qt n02) implements FK_KSyncTransport with its own game-data and chat
@@ -179,7 +184,7 @@ public:
 	enum StepResult { STEP_ENDED = -1, STEP_WAIT = 0, STEP_FRAME = 1, STEP_SYNC = 2 };
 
 	FK_KSync();
-	// Captures the hello (settings and battery for player 1) and sends the chat sentinel.
+	// Captures the hello (settings and battery for player 1).
 	bool Start(const FK_KSyncTransport &transport, FK_KSyncCore *core, const FK_KSyncOptions &options,
 		std::string *error);
 	// One kailleraModifyPlayValues call with the local pad. On STEP_FRAME joy[0..3] holds the
@@ -198,7 +203,7 @@ public:
 	bool SendState(const std::vector<uint8_t> &state);
 	bool StateTransfersAllowed() const { return stateAllowed; }
 
-	// A chat line from the Kaillera client (UTF-8). Hidden sentinels are consumed here.
+	// A chat line from the Kaillera client (UTF-8). "\r\n" data escapes are dropped here.
 	void HandleChat(const char *nick, const char *text);
 	// Sends a chat line typed by the local player. False if it could not be sent.
 	bool SendChat(const char *text);
