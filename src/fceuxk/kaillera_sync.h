@@ -86,15 +86,23 @@
 //     same tick everywhere: it holds values sent after their senders saw real ticks). Players
 //     whose slot is zero in that tick are out of the game. A tick in which someone is ready and
 //     player 1's slot is zero ends the game ("player 1 left").
-//   STARTUP: every player sends a hello blob: "FKH1", protocol version 3, player number, flags
+//   STARTUP: every player sends a hello blob: "FKH1", protocol version 4, player number, flags
 //     (bit0 allows savestate transfers, bit1 settings present, bit2 battery present), name length,
 //     UTF-8 name (nick= from n02.ini, else the netplay nickname), the ROM's SHA-256 (zero if
 //     unknown), and for player 1 the settings blob (FK_SettingsCapture: length byte + data) and
-//     the battery (FK_SessionCaptureBattery, zlib: uint32 raw size, uint32 packed size, data).
+//     the battery (FK_SessionCaptureBatteryCompact, zlib: uint32 raw size, uint32 packed size,
+//     data). FDS games send FKB1 type 3, only the changes against the original disk image (see
+//     FK_FdsDeltaEncode below; version 3 sent every side in full). No savestate is sent.
 //     Emulation is suppressed. When every present player's hello is complete, all peers: set the
 //     player names, compare ROM hashes, agree that savestate transfers are allowed only if every
-//     player allows them, apply player 1's settings (others), power-cycle, apply player 1's
-//     battery (others, in memory only), start the automatic movie, and enter PLAYING.
+//     player allows them, apply player 1's settings (others), power-cycle like FCEUX's movie
+//     playback (FK_SessionPowerCycle), apply player 1's battery (others, in memory only), start
+//     the automatic movie from this power-on, and enter PLAYING.
+//     Startup sizes (player 1's hello, tests/fceuxk/kaillera_sync_test.cpp): 62 bytes without a
+//     battery, about 1 KB for a typical 8 KB save, 8.1 KB for an incompressible 8 KB save, 64 KB
+//     for an incompressible 64 KB MMC5 save; FDS 93 bytes unmodified, about 2.1 KB with a 2 KB
+//     saved file (version 3: 41 KB per side with 40 KB of game data). At 390 bytes per second
+//     (+100 ms, LAN) that is 0.2 s, 2.6 s, 21 s, 168 s; FDS 0.3 s and 5.6 s (version 3: 106 s per side).
 //   PLAYING: each tick is a frame; pads of players 1-4 go to the FCEUX ports (Four Score for 3-4).
 //   TRANSFER: player 1 loaded a state (only if transfers are allowed): it sends a savestate blob
 //     (FK_SessionCaptureState). From the tick after its begin, emulation is suppressed; when the blob
