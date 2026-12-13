@@ -1,6 +1,7 @@
 // Microsoft Visual C++ generated resource script.
 //
 #include "resource.h"
+#include "fceuxk_resource.h"
 
 #define APSTUDIO_READONLY_SYMBOLS
 /////////////////////////////////////////////////////////////////////////////
@@ -2417,6 +2418,8 @@ BEGIN
             MENUITEM SEPARATOR
             MENUITEM "Enable HUD recording",        ID_AVI_ENABLEHUDRECORDING
             MENUITEM "Disable messages recording",  ID_AVI_DISMOVIEMESSAGE
+        MENUITEM SEPARATOR
+        MENUITEM "Advanced AVI &Options...",    ID_FK_AVI_ADVANCED
         END
         POPUP "&Lua"
         BEGIN
@@ -2564,6 +2567,18 @@ BEGIN
         MENUITEM "&Alternate A and B",          MENU_ALTERNATE_AB
         MENUITEM SEPARATOR
         MENUITEM "Te&xt Hooker...",             ID_TOOLS_TEXTHOOKER
+    END
+    POPUP "Net&play"
+    BEGIN
+        MENUITEM "&Network Play...",            ID_FK_NETPLAY
+        MENUITEM "&Waiting Games...",           ID_FK_WAITING_GAMES
+        MENUITEM "&Encryption...",              ID_FK_ENCRYPTION
+        MENUITEM "&Kaillera...",                ID_FK_KAILLERA
+        MENUITEM "&Disconnect",                 ID_FK_DISCONNECT
+        MENUITEM SEPARATOR
+        MENUITEM "Send &Chat",                  ID_FK_SEND_CHAT
+        MENUITEM "&Matterbridge...",            ID_FK_MATTERBRIDGE
+        MENUITEM "&Automatic Movies and Chat...", ID_FK_AUTO_MOVIES
     END
     POPUP "&Debug"
     BEGIN
