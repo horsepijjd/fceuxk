@@ -200,20 +200,21 @@ void SetTitleStatus(const std::string &status)
 
 // ---- test driver: FCEUXK_KAILLERA_AUTO ---------------------------------------------------------
 // "mode=host|join|server-create|server-join;addr=127.0.0.1;port=27886;game=<title>;nick=<name>;
-//  players=<n>;state=<frame>;chat=<frame>:<text>;disconnect=<frame>;quit=<frame>;quitend=<seconds>"
+//  players=<n>;state=<frame>;chat=<frame>:<text>;disconnect=<frame>;closerom=<frame>;quit=<frame>;
+//  quitend=<seconds>"
 // opens the Kaillera dialog, connects (peer-to-peer or server), selects Ready / creates, joins
 // and starts the room, then acts at the given frame of the game (frames since the game was
 // synchronized): player 1 saves and loads a state, a chat line is typed into the >_ prompt,
-// Netplay > Disconnect, closing the window. quitend closes FCEUXK that many seconds after the
+// Netplay > Disconnect, File > Close ROM, closing the window. quitend closes FCEUXK that many seconds after the
 // game ended. Immutable after FkQtKailleraInit, so the emulator thread reads it freely.
 struct AutoConfig
 {
 	bool on;
 	std::string mode, addr, game, nick, chatText;
 	int port, players, speed, quitEnd;
-	long stateAt, chatAt, disconnectAt, quitAt;
+	long stateAt, chatAt, disconnectAt, closeRomAt, quitAt;
 	AutoConfig() : on(false), port(27886), players(2), speed(1), quitEnd(-1), stateAt(-1), chatAt(-1),
-		disconnectAt(-1), quitAt(-1) {}
+		disconnectAt(-1), closeRomAt(-1), quitAt(-1) {}
 };
 AutoConfig autoCfg;
 
@@ -223,7 +224,7 @@ struct AutoProgress
 	AutoProgress() : dialog(false), connected(false), ready(false), created(false), joined(false), started(false) {}
 };
 AutoProgress autoGui;              // GUI thread
-bool stateDone = false, chatDone = false, disconnectDone = false, quitDone = false;   // emulator thread
+bool stateDone = false, chatDone = false, disconnectDone = false, closeRomDone = false, quitDone = false;   // emulator thread
 
 void ParseAuto(void)
 {
@@ -252,6 +253,7 @@ void ParseAuto(void)
 		else if (key == "speed") autoCfg.speed = atoi(value.c_str());
 		else if (key == "state") autoCfg.stateAt = atol(value.c_str());
 		else if (key == "disconnect") autoCfg.disconnectAt = atol(value.c_str());
+		else if (key == "closerom") autoCfg.closeRomAt = atol(value.c_str());
 		else if (key == "quit") autoCfg.quitAt = atol(value.c_str());
 		else if (key == "quitend") autoCfg.quitEnd = atoi(value.c_str());
 		else if (key == "chat")
@@ -357,6 +359,15 @@ void RunScript(void)
 			FkQtNetplayUpdateActions();
 			if (QAction *act = FkQtNetplayAction(FKQT_DISCONNECT))
 				act->trigger();
+		});
+	}
+	if (autoCfg.closeRomAt >= 0 && f >= autoCfg.closeRomAt && !closeRomDone)
+	{
+		closeRomDone = true;
+		PostToGui([] {
+			// File > Close ROM (consoleWin_t::closeROMCB)
+			FCEU_WRAPPER_SCOPED_LOCK();
+			CloseGame();
 		});
 	}
 	if (autoCfg.quitAt >= 0 && f >= autoCfg.quitAt && !quitDone)

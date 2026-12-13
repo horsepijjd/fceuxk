@@ -16,7 +16,7 @@ Shared by the Win32 and Qt ports. Headers document every function; this is the m
 | `fsutil.h` | UTF-8 file helpers |
 | `hooks.h` | Calls from the FCEUX core (not for drivers) |
 | `selftest.h` | In-emulator self-test (`tests/fceuxk/run_selftest.ps1`, Linux/macOS Qt: `tests/fceuxk/run_selftest_qt.sh`) |
-| `kaillera/native.h` | Native n02 Kaillera client (CMake option `FCEUXK_NATIVE_KAILLERA`, used by Qt): `FK_KNInit/SetInfos/ModifyPlayValues/ChatSend/EndGame` with kailleraclient.dll semantics, `FK_KNServerLabel` for the movie, lobby API for the dialog. Tests: `tests/fceuxk/run_kaillera_tests.sh` |
+| `kaillera/native.h` | Native n02 Kaillera client (CMake option `FCEUXK_NATIVE_KAILLERA`, used by Qt): `FK_KNInit/SetInfos/ModifyPlayValues/ChatSend/EndGame` with kailleraclient.dll semantics (payloads up to 64 bytes), `FK_KNServerLabel` for the movie, lobby API for the dialog. Qt game integration: `drivers/Qt/FkKaillera.cpp` (gameCallback, the sync loop in `fceuWrapperUpdate`, Disconnect, options `SDL.FkKaillera*`, test driver `FCEUXK_KAILLERA_AUTO`). Tests: `tests/fceuxk/run_kaillera_tests.sh`; Qt end-to-end (2-4 instances, peer-to-peer and through `kaillera_test_server.py`): `tests/fceuxk/run_kaillera_qt_e2e.sh` |
 | `kaillera/directory.h` | Kaillera Reborn server list and waiting games (libcurl, optional), `kaillera-servers.conf` address book |
 | `kaillera/n02/` | Open Kaillera n02 core (MIT, `LICENSE.txt`) |
 

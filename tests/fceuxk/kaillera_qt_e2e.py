@@ -164,7 +164,15 @@ def run(exe, out, scenario, n, base_port):
             label = "p2p UDP port %d" % base_port if host else "p2p 127.0.0.1:%d" % base_port
         else:
             spec = "mode=%s;addr=127.0.0.1;port=%d;players=%d" % ("server-create" if host else "server-join", server_port, n)
-        spec += ";game=%s;state=%d;disconnect=%d;quitend=2" % (TITLE, STATE_AT, DISCONNECT_AT + 150 * (i - 1))
+        action = "disconnect"
+        if scenario == "server4" and i == 2:
+            action = "closerom"   # File > Close ROM ends the game
+        elif scenario == "server4" and i == 3:
+            action = "quit"       # closing FCEUXK during the game
+        # Player 1 owns the server room: when its FCEUXK quits, the server closes the room and ends
+        # the game for everyone, so it stays until the others have left.
+        quitend = 2 if (i > 1 or scenario == "p2p") else 4 + 4 * (n - 1)
+        spec += ";game=%s;state=%d;%s=%d;quitend=%d" % (TITLE, STATE_AT, action, DISCONNECT_AT + 150 * (i - 1), quitend)
         if i != 2:
             spec += ";nick=" + nick
         if i == n:
@@ -243,6 +251,16 @@ def run(exe, out, scenario, n, base_port):
             same = False
             print("  player %d marks: %s" % (k + 1, " ".join("%s%d" % m for m in traces[k][1])))
     check(same, tag + "startup and transfer at the same frame on every player")
+    for k, c in enumerate(players):
+        endmark = [m for m in traces[k][1] if m[0] == "E"]
+        want = DISCONNECT_AT if scenario == "p2p" else DISCONNECT_AT + 150 * k
+        check(len(endmark) == 1 and want <= endmark[0][1] <= want + 30,
+              tag + "player %d ended the game cleanly at frame %s (Disconnect/Close ROM/exit at %d)"
+              % (c["i"], endmark[0][1] if endmark else "?", want))
+    if server:
+        slog = open(os.path.join(out, scenario + "-server.log"), errors="replace").read()
+        drops = [c["i"] for c in players if re.search(r"drop b'Name%d' player %d" % (c["i"], c["i"]), slog)]
+        check(len(drops) == n, tag + "the server saw every player drop (%s)" % drops)
     transfer = next((m for m in marks0 if m[0] == "S" and m[1] > 0), None)
     resume = next((m for m in marks0 if transfer and m[0] == "P" and m[1] >= transfer[1]), None)
     compared = bad = window = 0
