@@ -100,15 +100,15 @@ UdpEndpoint::~UdpEndpoint() {
 	sock::Close(socket_);
 }
 
-bool UdpEndpoint::Listen(uint16_t port, std::string& error) {
+bool UdpEndpoint::Listen(uint16_t port, bool loopbackOnly, std::string& error) {
 	hosting_ = true;
-	socket_ = sock::OpenUdp(port, false, error);
+	socket_ = sock::OpenUdp(port, loopbackOnly, error);
 	return socket_ != kNoSocket;
 }
 
-bool UdpEndpoint::OpenClient(std::string& error) {
+bool UdpEndpoint::OpenClient(bool loopbackOnly, std::string& error) {
 	hosting_ = false;
-	socket_ = sock::OpenUdp(0, false, error);
+	socket_ = sock::OpenUdp(0, loopbackOnly, error);
 	return socket_ != kNoSocket;
 }
 

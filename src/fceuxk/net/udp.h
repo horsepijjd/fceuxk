@@ -25,8 +25,8 @@ class UdpEndpoint {
 public:
 	UdpEndpoint();
 	~UdpEndpoint();
-	bool Listen(uint16_t port, std::string& error);
-	bool OpenClient(std::string& error);
+	bool Listen(uint16_t port, bool loopbackOnly, std::string& error);
+	bool OpenClient(bool loopbackOnly, std::string& error);
 	// Guest: starts opening a connection. The returned link becomes Ready() once the host answers.
 	std::unique_ptr<Link> Connect(const sock::Address& host);
 	// Host: a connection a guest has opened since the last call, or null.
