@@ -39,13 +39,19 @@ param(
 	[string]$Tools = (Join-Path ([IO.Path]::GetTempPath()) 'fceuxk-realdll-tools'),
 	[string]$ServerName = 'Kaillera Test Server',
 	[int]$StateAfter = 5,
-	[int]$Timeout = 400
+	[int]$Timeout = 400,
+	# kaillera_delay_proxy.py --mark-port: window titles and "begin <tag> fceuxk conn <n>" are sent
+	# there as marks (kaillera_capture_report.py)
+	[string]$MarkHost = '',
+	[int]$MarkPort = 0
 )
 $ErrorActionPreference = 'Stop'
 $Archs = @($Archs | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # powershell -File passes "x64,x86" as one string
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 . (Join-Path $PSScriptRoot '..\kaillera_common.ps1')
 $ui = Join-Path $PSScriptRoot 'n02_ui.ps1'
+. (Join-Path $PSScriptRoot 'title_marks.ps1')
+if ($MarkPort) { [FkTitleMarks]::Start($MarkHost, $MarkPort); [FkTitleMarks]::Mark("begin $Tag fceuxk conn $Conn"); Start-Sleep -Milliseconds 100; [FkTitleMarks]::Mark("begin $Tag fceuxk conn $Conn") }
 $fails = 0
 function Check([bool]$ok, [string]$what) { if ($ok) { "PASS: $what" } else { "FAIL: $what"; $script:fails++ } }
 
@@ -93,6 +99,7 @@ foreach ($pl in $players) {
 	try { $pl.Process = Start-Fceuxk $pl.Exe $pl.Rom $pl.Dir }
 	finally { Remove-Item Env:FCEUXK_KAILLERA_TRACE, Env:FCEUXK_KAILLERA_TEST_INPUT, Env:FCEUXK_KAILLERA_TIMING -ErrorAction SilentlyContinue }
 	& (Join-Path $Tools "kinject$($pl.Bits).exe") $pl.Process.Id (Join-Path $pl.Dir "kvirt$($pl.Bits).dll") | Out-Host
+	if ($MarkPort) { [FkTitleMarks]::Watch($pl.Process.MainWindowHandle, "p$($players.IndexOf($pl) + 1)") }
 }
 Start-Sleep 2
 $p1 = $players[0]
@@ -191,6 +198,7 @@ foreach ($pl in $players) { [void][FkKUser32]::PostMessage($pl.Process.MainWindo
 $exited = $true
 foreach ($pl in $players) { if (-not $pl.Process.WaitForExit(40000)) { $exited = $false; $pl.Process.Kill() } }
 Check $exited "${Tag}: every Win32 FCEUXK closed by itself, leaving the n02 room ($([int]((Get-Date) - $tc).TotalSeconds) s)"
+if ($MarkPort) { [FkTitleMarks]::Mark("end $Tag"); [FkTitleMarks]::Stop() }
 
 $all = @($players | ForEach-Object { @{ Name = $_.Nick; Trace = $_.Trace; Dir = $_.Dir; Label = $_.Label } })
 # Qt players still running (they missed the game or hang): stop them; xvfb-run then stops its X server.
