@@ -273,12 +273,40 @@ static void BuildGameList(void)
 }
 
 // ---- server label ------------------------------------------------------------------------------
-// n02.ini beside the executable: ip= is the last server; servers_ip<N>/servers_name<N> hold the
-// saved server list, so a known address gets its name.
-static std::string ServerLabel(void)
+// n02.ini beside the executable: [transport] active= is n02.kaillera (server) or n02.p2p (peer to
+// peer, settings in [p2p]). For a server, [kaillera] ip= is the last server and
+// servers_ip<N>/servers_name<N> hold the saved server list, so a known address gets its name.
+static bool PeerToPeer(void)
+{
+	return FK_ReadN02SectionValue(ExeDir(), "transport", "active") == "n02.p2p";
+}
+
+// Kaillera nickname for the movie authors: the nick of the n02 mode in use (the name the peers'
+// clients show in chat), else nick= anywhere in n02.ini (exe folder, ROM folder), else the netplay
+// nickname.
+static std::string KailleraNick(void)
+{
+	const std::string nick = FK_ReadN02SectionValue(ExeDir(), PeerToPeer() ? "p2p" : "kaillera", "nick");
+	return nick.empty() ? FK_KailleraNickname(ExeDir(), FK_RomCatalogGetFolder()) : nick;
+}
+
+static std::string ServerLabel(int player)
 {
 	const std::string dir = ExeDir();
-	const std::string ip = FK_ReadN02Value(dir, "ip");
+	if (PeerToPeer())
+	{
+		// The host (player 1) listens on its port; the others connected to [p2p] ip=.
+		if (player == 1)
+		{
+			const std::string port = FK_ReadN02SectionValue(dir, "p2p", "port");
+			return port.empty() ? std::string("p2p host") : "p2p UDP port " + port;
+		}
+		const std::string peer = FK_ReadN02SectionValue(dir, "p2p", "ip");
+		return peer.empty() ? std::string("p2p") : "p2p " + peer;
+	}
+	std::string ip = FK_ReadN02SectionValue(dir, "kaillera", "ip");
+	if (ip.empty())
+		ip = FK_ReadN02Value(dir, "ip");
 	if (ip.empty())
 		return "unknown server";
 	const int count = atoi(FK_ReadN02Value(dir, "servers_ip_count").c_str());
@@ -485,8 +513,8 @@ static int RunGameCallback(const std::string &title, int player, int numplayers)
 	FK_KailleraGame g;
 	g.localPlayer = player;
 	g.playerCount = numplayers;
-	g.serverLabel = ServerLabel();
-	g.nickname = FK_KailleraNickname(ExeDir(), FK_RomCatalogGetFolder());
+	g.serverLabel = ServerLabel(player);
+	g.nickname = KailleraNick();
 	g.allowStateTransfer = fkKailleraStateTransfer != 0;
 	g.sendBattery = fkKailleraSendBattery != 0;
 	FK_KSyncTransport transport;
@@ -645,7 +673,7 @@ static void OpenClient(HWND hWnd)
 			fprintf(smokeFile, "games: %d\n", count);
 			for (const char *p = infos.gameList; *p; p += strlen(p) + 1)
 				fprintf(smokeFile, "game: %s\n", p);
-			fprintf(smokeFile, "server label: %s\n", ServerLabel().c_str());
+			fprintf(smokeFile, "server label: %s\n", ServerLabel(1).c_str());
 		}
 		// 0: list only; 1: open the window and close it after two seconds; 2: open it (the test closes FCEUXK).
 		char dialog[8];
@@ -690,7 +718,7 @@ static INT_PTR CALLBACK OptionsProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM)
 	{
 		CheckDlgButton(dlg, IDC_FK_KAILLERA_STATE, fkKailleraStateTransfer ? BST_CHECKED : BST_UNCHECKED);
 		CheckDlgButton(dlg, IDC_FK_KAILLERA_BATTERY, fkKailleraSendBattery ? BST_CHECKED : BST_UNCHECKED);
-		std::string nick = FK_KailleraNickname(ExeDir(), FK_RomCatalogGetFolder());
+		std::string nick = KailleraNick();
 		std::string info = "Savestate transfers happen only if every player allows them. Your name in Kaillera "
 			"movies: nick= from n02.ini beside FCEUXK (or in the ROM folder), else the netplay nickname. Now: ";
 		info += nick.empty() ? std::string("(none)") : nick;

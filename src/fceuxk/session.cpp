@@ -303,13 +303,16 @@ std::string FK_SessionGetServerLabel(void) { return session.serverLabel; }
 void FK_SetNetplayNickname(const char *name) { netplayNick = CleanName(name); }
 std::string FK_GetNetplayNickname(void) { return netplayNick; }
 
-std::string FK_ReadN02Value(const std::string &dir, const char *key)
+// section NULL: the first "key=" anywhere in the file.
+static std::string ReadN02(const std::string &dir, const char *section, const char *key)
 {
 	std::vector<uint8_t> data;
 	if (dir.empty() || !key || !FK_ReadFile(FK_PathJoin(dir, "n02.ini"), data, 256 * 1024))
 		return std::string();
 	const std::string text(data.begin(), data.end());
 	const std::string want = std::string(key) + "=";
+	const std::string header = section ? "[" + std::string(section) + "]" : std::string();
+	bool inSection = !section;
 	size_t pos = 0;
 	while (pos < text.size())
 	{
@@ -318,11 +321,23 @@ std::string FK_ReadN02Value(const std::string &dir, const char *key)
 			end = text.size();
 		std::string line = text.substr(pos, end - pos);
 		size_t start = line.find_first_not_of(" \t");
-		if (start != std::string::npos && line.compare(start, want.size(), want) == 0)
+		if (section && start != std::string::npos && line[start] == '[')
+			inSection = line.compare(start, header.size(), header) == 0;
+		else if (inSection && start != std::string::npos && line.compare(start, want.size(), want) == 0)
 			return CleanName(line.substr(start + want.size()).c_str());
 		pos = end + 1;
 	}
 	return std::string();
+}
+
+std::string FK_ReadN02Value(const std::string &dir, const char *key)
+{
+	return ReadN02(dir, NULL, key);
+}
+
+std::string FK_ReadN02SectionValue(const std::string &dir, const char *section, const char *key)
+{
+	return section ? ReadN02(dir, section, key) : std::string();
 }
 
 std::string FK_KailleraNickname(const std::string &exeDir, const std::string &romDir)

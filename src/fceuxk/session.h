@@ -69,6 +69,8 @@ void FK_SetNetplayNickname(const char *name);
 std::string FK_GetNetplayNickname(void);
 // Reads "key=" from an n02.ini in dir ("" if absent). Thread-safe.
 std::string FK_ReadN02Value(const std::string &dir, const char *key);
+// The same, only inside [section] (n02 keeps the server and peer-to-peer settings apart).
+std::string FK_ReadN02SectionValue(const std::string &dir, const char *section, const char *key);
 // Kaillera nickname: nick= from n02.ini beside the exe, then the ROM folder, else the netplay nickname.
 std::string FK_KailleraNickname(const std::string &exeDir, const std::string &romDir);
 
