@@ -153,6 +153,7 @@ void AviWriter::stream_header(int stream, const AviStream &format, int width, in
 	dword(format.start);
 	track.length = position();
 	dword(0);
+	track.suggested = format.suggested_size;
 	dword(format.suggested_size);
 	dword(0xffffffff); // quality
 	dword(format.sample_size);
@@ -379,6 +380,7 @@ bool AviWriter::append(unsigned stream, const void *data, std::uint32_t size, bo
 	entries.push_back(entry);
 	track.units += units;
 	track.segment_units += units;
+	track.largest = std::max(track.largest, size);
 	++track.segment_packets;
 	return true;
 }
@@ -413,6 +415,8 @@ bool AviWriter::close()
 	for (int i = 0; i < track_count; i++)
 	{
 		patch(tracks[i].length, tracks[i].units);
+		if (tracks[i].largest > tracks[i].suggested)
+			patch(tracks[i].length + 4, tracks[i].largest);
 		if (opendml)
 			patch(tracks[i].index_count, tracks[i].indexes);
 	}

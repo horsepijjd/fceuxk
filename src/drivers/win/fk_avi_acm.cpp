@@ -17,6 +17,7 @@
 #include "fk_avi_acm.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -26,12 +27,40 @@ namespace
 {
 constexpr WORD wave_format_ac3 = 0x2000;
 
+// WAVE_FORMAT_EXTENSIBLE stores the real format tag in the first two bytes of its
+// SubFormat GUID (KSDATAFORMAT_SUBTYPE_* = {tag-0000-0010-8000-00AA00389B71}).
+WORD effective_tag(const WAVEFORMATEX &format)
+{
+	if (format.wFormatTag != WAVE_FORMAT_EXTENSIBLE || format.cbSize < 22)
+		return format.wFormatTag;
+	WORD tag;
+	std::memcpy(&tag, reinterpret_cast<const BYTE *>(&format) + sizeof(WAVEFORMATEX) + 6, sizeof(tag));
+	return tag;
+}
+
+// The codec delay VirtualDub uses: the nCodecDelay field of MPEGLAYER3WAVEFORMAT
+// (VirtualDub2 src/VirtualDub/source/Dub.cpp, Dubber::InitAudioConversionChain();
+// no other ACM format declares a delay, so VirtualDub assumes 0 for them).
+unsigned declared_codec_delay(const WAVEFORMATEX &format)
+{
+	if (format.wFormatTag != WAVE_FORMAT_MPEGLAYER3 || format.cbSize < MPEGLAYER3_WFX_EXTRA_BYTES)
+		return 0;
+	MPEGLAYER3WAVEFORMAT mp3;
+	std::memcpy(&mp3, &format, sizeof(mp3));
+	return mp3.nCodecDelay;
+}
+
 bool convert_acm(HACMSTREAM stream, BYTE *source, DWORD amount, DWORD flags, DWORD &used,
 				 std::vector<BYTE> &output)
 {
 	DWORD capacity = 0;
 	if (acmStreamSize(stream, amount, &capacity, ACM_STREAMSIZEF_SOURCE) != MMSYSERR_NOERROR || !capacity)
 		return false;
+	// acmStreamSize derives the size from nBlockAlign; codecs with variable frames
+	// (AC-3 at 44.1 kHz, MP3 padding) and the END flush can need more.
+	if (capacity > std::numeric_limits<DWORD>::max() / 2 - 65536)
+		return false;
+	capacity += capacity / 4 + 65536;
 
 	output.resize(capacity);
 	ACMSTREAMHEADER header{};
@@ -43,7 +72,9 @@ bool convert_acm(HACMSTREAM stream, BYTE *source, DWORD amount, DWORD flags, DWO
 	if (acmStreamPrepareHeader(stream, &header, 0) != MMSYSERR_NOERROR)
 		return false;
 
-	const auto result = acmStreamConvert(stream, &header, flags | ACM_STREAMCONVERTF_BLOCKALIGN);
+	// Whole blocks while recording; the END call also converts the remainder.
+	const auto result = acmStreamConvert(stream, &header, flags & ACM_STREAMCONVERTF_END ? flags :
+										 flags | ACM_STREAMCONVERTF_BLOCKALIGN);
 	const auto unprepared = acmStreamUnprepareHeader(stream, &header, 0);
 	if (result != MMSYSERR_NOERROR || unprepared != MMSYSERR_NOERROR ||
 		header.cbSrcLengthUsed > amount || header.cbDstLengthUsed > capacity)
@@ -78,61 +109,95 @@ bool transcode_probe(WAVEFORMATEX &source, WAVEFORMATEX &destination, BYTE *inpu
 	return offset == size && !output.empty();
 }
 
-unsigned measure_codec_delay(WAVEFORMATEX pcm, WAVEFORMATEX &codec, unsigned block_samples)
+// Stream C's measurement: encodes a noise marker, decodes it through ACM and finds it by
+// cross-correlation. A broadband marker is tried first; low-bitrate codecs that cannot
+// reproduce it get a longer low-pass marker. Returns false when the codec cannot be
+// probed or no marker is found with a normalized correlation of at least one half.
+bool measure_codec_delay(WAVEFORMATEX pcm, WAVEFORMATEX &codec, unsigned block_samples, unsigned &result)
 {
+	result = 0;
 	if (pcm.wBitsPerSample != 16 || !pcm.nChannels || pcm.nBlockAlign != pcm.nChannels * sizeof(std::int16_t) ||
 		!block_samples || block_samples > pcm.nSamplesPerSec / 4)
-		return 0;
+		return false;
 
-	// A deterministic broadband marker avoids ambiguous offsets from a periodic tone.
-	constexpr unsigned marker_size = 512;
-	const unsigned window = (std::max(marker_size, block_samples) + block_samples - 1) / block_samples * block_samples;
-	const unsigned search = std::max<unsigned>(window * 6, pcm.nSamplesPerSec / 10);
-	const unsigned marker_start = window * 3;
-	const unsigned probe_frames = (marker_start + search + window * 3 + block_samples - 1) / block_samples * block_samples;
-	std::vector<std::int16_t> source(probe_frames * pcm.nChannels);
-	std::uint32_t random = 1;
-	std::int64_t source_energy = 0;
-	for (unsigned i = 0; i < marker_size; ++i)
+	static const struct { unsigned size, smoothing; } markers[] = {{512, 0}, {2048, 16}};
+	for (const auto &marker : markers)
 	{
-		random = random * 1664525u + 1013904223u;
-		const auto sample = static_cast<int>(random >> 17) - 16384;
-		source_energy += sample * sample;
-		std::fill_n(source.data() + (marker_start + i) * pcm.nChannels, pcm.nChannels, sample);
-	}
-
-	std::vector<BYTE> encoded, decoded;
-	if (!transcode_probe(pcm, codec, reinterpret_cast<BYTE *>(source.data()),
-						 static_cast<DWORD>(source.size() * sizeof(source[0])), window * pcm.nBlockAlign, encoded) ||
-		!transcode_probe(codec, pcm, encoded.data(), static_cast<DWORD>(encoded.size()),
-						 static_cast<DWORD>(encoded.size()), decoded))
-		return 0;
-
-	const auto frames = decoded.size() / pcm.nBlockAlign;
-	if (frames < marker_start + marker_size)
-		return 0;
-	const auto limit = std::min<std::size_t>(search, frames - marker_start - marker_size);
-	std::int64_t strongest = 0, strongest_energy = 0;
-	unsigned delay = 0;
-	for (unsigned offset = 0; offset <= limit; ++offset)
-	{
-		std::int64_t correlation = 0, energy = 0;
+		// A deterministic noise marker avoids ambiguous offsets from a periodic tone.
+		const unsigned marker_size = marker.size;
+		const unsigned window = (std::max(marker_size, block_samples) + block_samples - 1) / block_samples * block_samples;
+		const unsigned search = std::max<unsigned>(window * 6, pcm.nSamplesPerSec / 10);
+		const unsigned marker_start = window * 3;
+		const unsigned probe_frames = (marker_start + search + window * 3 + block_samples - 1) / block_samples * block_samples;
+		std::vector<double> shape(marker_size + 2);
+		std::uint32_t random = 1;
+		for (unsigned i = 1; i <= marker_size; ++i)
+		{
+			random = random * 1664525u + 1013904223u;
+			shape[i] = static_cast<int>(random >> 17) - 16384;
+		}
+		for (unsigned pass = 0; pass < marker.smoothing; ++pass)
+		{
+			// [1 2 1] / 4 binomial low-pass; the zero ends taper the marker.
+			double previous = 0;
+			for (unsigned i = 1; i <= marker_size; ++i)
+			{
+				const double current = shape[i];
+				shape[i] = (previous + 2 * current + shape[i + 1]) / 4;
+				previous = current;
+			}
+		}
+		double peak = 1;
+		for (unsigned i = 1; i <= marker_size; ++i)
+			peak = std::max(peak, std::fabs(shape[i]));
+		std::vector<std::int16_t> source(probe_frames * pcm.nChannels);
+		std::int64_t source_energy = 0;
 		for (unsigned i = 0; i < marker_size; ++i)
 		{
-			std::int16_t sample;
-			std::memcpy(&sample, decoded.data() + (marker_start + offset + i) * pcm.nBlockAlign, sizeof(sample));
-			correlation += int(sample) * source[(marker_start + i) * pcm.nChannels];
-			energy += int(sample) * sample;
+			const auto sample = static_cast<int>(shape[i + 1] * 16000 / peak);
+			source_energy += sample * sample;
+			std::fill_n(source.data() + (marker_start + i) * pcm.nChannels, pcm.nChannels, sample);
 		}
-		if (correlation > strongest)
+
+		std::vector<BYTE> encoded, decoded;
+		if (!transcode_probe(pcm, codec, reinterpret_cast<BYTE *>(source.data()),
+							 static_cast<DWORD>(source.size() * sizeof(source[0])), window * pcm.nBlockAlign, encoded) ||
+			!transcode_probe(codec, pcm, encoded.data(), static_cast<DWORD>(encoded.size()),
+							 static_cast<DWORD>(encoded.size()), decoded))
+			return false;
+
+		const auto frames = decoded.size() / pcm.nBlockAlign;
+		if (frames < marker_start + marker_size)
+			return false;
+		const auto limit = std::min<std::size_t>(search, frames - marker_start - marker_size);
+		double best = 0;
+		unsigned delay = 0;
+		for (unsigned offset = 0; offset <= limit; ++offset)
 		{
-			strongest = correlation;
-			strongest_energy = energy;
-			delay = offset;
+			std::int64_t correlation = 0, energy = 0;
+			for (unsigned i = 0; i < marker_size; ++i)
+			{
+				std::int16_t sample;
+				std::memcpy(&sample, decoded.data() + (marker_start + offset + i) * pcm.nBlockAlign, sizeof(sample));
+				correlation += int(sample) * source[(marker_start + i) * pcm.nChannels];
+				energy += int(sample) * sample;
+			}
+			// Normalized correlation, so loud codec noise does not outweigh the marker's shape.
+			const double normalized = energy > 0 && correlation > 0 ?
+									  double(correlation) / std::sqrt(double(energy) * double(source_energy)) : 0;
+			if (normalized > best)
+			{
+				best = normalized;
+				delay = offset;
+			}
+		}
+		if (best >= 0.5)
+		{
+			result = delay;
+			return true;
 		}
 	}
-	// Require a normalized correlation of at least one half before using the estimate.
-	return 4.0 * strongest * strongest > double(source_energy) * strongest_energy ? delay : 0;
+	return false;
 }
 
 unsigned mp3_frame_size(const BYTE *header, unsigned expected_rate)
@@ -224,8 +289,9 @@ bool AviAcmEncoder::open(const WAVEFORMATEX &pcm, WAVEFORMATEX &selected)
 		return false;
 
 	WORD samples_per_block = 0;
-	const bool mp3 = selected.wFormatTag == WAVE_FORMAT_MPEGLAYER3;
-	const bool ac3 = selected.wFormatTag == wave_format_ac3;
+	const WORD tag = effective_tag(selected);
+	const bool mp3 = tag == WAVE_FORMAT_MPEGLAYER3;
+	const bool ac3 = tag == wave_format_ac3;
 	const auto *format = reinterpret_cast<const BYTE *>(&selected);
 	if (selected.wFormatTag == WAVE_FORMAT_ADPCM || selected.wFormatTag == WAVE_FORMAT_DVI_ADPCM)
 	{
@@ -242,7 +308,8 @@ bool AviAcmEncoder::open(const WAVEFORMATEX &pcm, WAVEFORMATEX &selected)
 
 	const bool direct_pcm = selected.wFormatTag == WAVE_FORMAT_PCM &&
 							selected.wBitsPerSample == pcm.wBitsPerSample && selected.nBlockAlign == pcm.nBlockAlign;
-	codec_delay = 0;
+	codec_delay = declared_delay = measured_delay = 0;
+	measured = false;
 	pcm_sample_size = pcm.nBlockAlign;
 	if (!direct_pcm)
 	{
@@ -250,7 +317,10 @@ bool AviAcmEncoder::open(const WAVEFORMATEX &pcm, WAVEFORMATEX &selected)
 										 selected.nAvgBytesPerSec / 2) / selected.nAvgBytesPerSec;
 		const auto probe_block = samples_per_block ? samples_per_block :
 								 static_cast<unsigned>(std::max<std::uint64_t>(1, byte_clock_samples));
-		codec_delay = measure_codec_delay(pcm, selected, probe_block);
+		measured = measure_codec_delay(pcm, selected, probe_block, measured_delay);
+		// VirtualDub's value when the format declares one, otherwise the measurement.
+		declared_delay = declared_codec_delay(selected);
+		codec_delay = declared_delay ? declared_delay : measured_delay;
 	}
 	if (!direct_pcm)
 	{
@@ -272,7 +342,9 @@ bool AviAcmEncoder::open(const WAVEFORMATEX &pcm, WAVEFORMATEX &selected)
 			input_block = (source_size + pcm.nBlockAlign - 1) / pcm.nBlockAlign * pcm.nBlockAlign;
 	}
 	minimum_input = std::max<std::size_t>(pcm.nAvgBytesPerSec / 40, input_block * 2);
-	format_tag = selected.wFormatTag;
+	format_tag = tag;
+	codec_rate = selected.nSamplesPerSec;
+	codec_bytes_per_second = selected.nAvgBytesPerSec;
 	// Known codec frames carry an exact sample count. Other ACM formats use the WAVE byte clock.
 	output.scale = samples_per_block ? samples_per_block : selected.nBlockAlign;
 	output.rate = samples_per_block ? selected.nSamplesPerSec : selected.nAvgBytesPerSec;
@@ -317,16 +389,28 @@ bool AviAcmEncoder::append(const void *pcm, std::size_t size, AviWriter &writer)
 	return pending.size() < minimum_input || convert(writer, false);
 }
 
+std::uint64_t AviAcmEncoder::flush_bound() const
+{
+	if (!stream || !pcm_sample_size)
+		return 0;
+	// Samples finish() still encodes: pending input, the padding, block rounding and
+	// what the codec holds internally (about its delay).
+	const std::uint64_t block = input_block / pcm_sample_size;
+	const std::uint64_t samples = pending.size() / pcm_sample_size + 2ull * codec_delay + 6 * block;
+	const std::uint64_t bytes = samples * codec_bytes_per_second / codec_rate + 1;
+	// Each packet costs a chunk header, padding and an idx1 entry.
+	const std::uint64_t packets = output.sample_size ? 8 : samples / std::max<std::uint64_t>(1, block) + 2;
+	return bytes + bytes / 4 + encoded.size() + output.suggested_size + packets * 32;
+}
+
 bool AviAcmEncoder::finish(AviWriter &writer)
 {
 	if (!stream || pending.empty())
 		return encoded.empty();
 	// Preserve the last input samples through delayed encoders and round to whole codec blocks.
-	std::size_t padding = std::size_t(codec_delay) * pcm_sample_size;
-	if (format_tag == WAVE_FORMAT_MPEGLAYER3)
-		padding = std::max(padding, input_block * 3);
-	else if (format_tag == wave_format_ac3)
-		padding = std::max(padding, input_block);
+	// Encoders hold up to a few frames beyond their delay (MP3 at the MPEG-2 rates
+	// needs more than its delay plus two frames), so add four blocks of silence.
+	const std::size_t padding = std::size_t(codec_delay) * pcm_sample_size + input_block * 4;
 	const auto size = pending.size() + padding;
 	pending.resize((size + input_block - 1) / input_block * input_block);
 	return convert(writer, true) && encoded.empty();
@@ -390,5 +474,74 @@ bool AviAcmEncoder::write_encoded(AviWriter &writer, DWORD size)
 		start += length;
 	}
 	encoded.erase(encoded.begin(), encoded.begin() + start);
+	return true;
+}
+
+namespace
+{
+struct FindContext
+{
+	WORD tag;
+	WAVEFORMATEX source;
+	std::vector<BYTE> *best;
+};
+
+BOOL CALLBACK find_format(HACMDRIVERID, LPACMFORMATDETAILS details, DWORD_PTR instance, DWORD)
+{
+	FindContext &context = *reinterpret_cast<FindContext *>(instance);
+	const WAVEFORMATEX *format = details->pwfx;
+	if (format->wFormatTag != context.tag || format->nChannels != context.source.nChannels ||
+		format->nSamplesPerSec != context.source.nSamplesPerSec)
+		return TRUE;
+	const std::size_t size = sizeof(WAVEFORMATEX) + (format->wFormatTag == WAVE_FORMAT_PCM ? 0 : format->cbSize);
+	if (size > details->cbwfx)
+		return TRUE;
+	const auto *best = context.best->empty() ? nullptr : reinterpret_cast<const WAVEFORMATEX *>(context.best->data());
+	if (best && best->nAvgBytesPerSec >= format->nAvgBytesPerSec)
+		return TRUE;
+	HACMSTREAM probe = nullptr;
+	if (acmStreamOpen(&probe, nullptr, &context.source, const_cast<WAVEFORMATEX *>(format), nullptr, 0, 0,
+					  ACM_STREAMOPENF_NONREALTIME) != MMSYSERR_NOERROR)
+		return TRUE;
+	acmStreamClose(probe, 0);
+	const auto *raw = reinterpret_cast<const BYTE *>(format);
+	context.best->assign(raw, raw + size);
+	return TRUE;
+}
+}
+
+bool AviAcmFindFormat(const WAVEFORMATEX &pcm, WORD tag, std::vector<BYTE> &format)
+{
+	format.clear();
+	DWORD capacity = 0;
+	if (acmMetrics(nullptr, ACM_METRIC_MAX_SIZE_FORMAT, &capacity) != MMSYSERR_NOERROR || capacity < sizeof(WAVEFORMATEX))
+		return false;
+	std::vector<BYTE> buffer(capacity);
+	auto *enumerated = reinterpret_cast<WAVEFORMATEX *>(buffer.data());
+	*enumerated = pcm;
+	ACMFORMATDETAILS details{};
+	details.cbStruct = sizeof(details);
+	details.pwfx = enumerated;
+	details.cbwfx = capacity;
+	FindContext context{tag, pcm, &format};
+	// The same list the selector shows: formats that convert from the input with its rate and channels.
+	acmFormatEnum(nullptr, &details, find_format, reinterpret_cast<DWORD_PTR>(&context),
+				  ACM_FORMATENUMF_CONVERT | ACM_FORMATENUMF_NSAMPLESPERSEC | ACM_FORMATENUMF_NCHANNELS);
+	return !format.empty();
+}
+
+bool AviAcmAddLocalDriver(const char *path)
+{
+	HMODULE module = path && *path ? LoadLibraryA(path) : nullptr;
+	const FARPROC proc = module ? GetProcAddress(module, "DriverProc") : nullptr;
+	HACMDRIVERID id = nullptr;
+	if (!proc || acmDriverAdd(&id, module, reinterpret_cast<LPARAM>(proc), 0,
+							  ACM_DRIVERADDF_FUNCTION | ACM_DRIVERADDF_LOCAL) != MMSYSERR_NOERROR)
+	{
+		if (module)
+			FreeLibrary(module);
+		return false;
+	}
+	// The driver stays installed (and its module loaded) for the rest of the process.
 	return true;
 }

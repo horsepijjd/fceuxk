@@ -25,6 +25,7 @@
 #include <msacm.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "fk_avi_writer.h"
@@ -46,8 +47,17 @@ public:
 	bool restart();
 	bool append(const void *pcm, std::size_t size, AviWriter &writer);
 	bool finish(AviWriter &writer);
+	// Upper bound of the bytes finish() can still write (classic AVI split planning).
+	std::uint64_t flush_bound() const;
 	const AviStream &format() const { return output; }
+	// Codec delay in samples used for compensation: the delay the format declares
+	// (MPEGLAYER3WAVEFORMAT.nCodecDelay, as VirtualDub uses it) or, when it declares
+	// none, the delay measured by an encode/decode round trip through ACM.
 	unsigned delay_samples() const { return codec_delay; }
+	unsigned declared_delay_samples() const { return declared_delay; }
+	unsigned measured_delay_samples() const { return measured_delay; }
+	bool delay_measured() const { return measured; }
+	// Format tag of the stored data (the SubFormat tag for WAVE_FORMAT_EXTENSIBLE).
 	bool compressing() const { return stream != nullptr; }
 	WORD tag() const { return format_tag; }
 
@@ -63,14 +73,25 @@ private:
 	std::vector<BYTE> codec_format;
 	AviStream output;
 	unsigned codec_delay = 0;
+	unsigned declared_delay = 0;
+	unsigned measured_delay = 0;
+	bool measured = false;
 	unsigned pcm_sample_size = 0;
 	std::size_t input_block = 0;
 	std::size_t minimum_input = 0;
 	WORD format_tag = 0;
+	DWORD codec_rate = 1;
+	DWORD codec_bytes_per_second = 0;
 	bool started = false;
 	std::vector<BYTE> pending;
 	std::vector<BYTE> compressed;
 	std::vector<BYTE> encoded;
 };
+
+// Finds the highest-bitrate format with this tag that ACM converts to from pcm
+// (same rate and channel count, as the selector lists them). The cbSize extra bytes follow.
+bool AviAcmFindFormat(const WAVEFORMATEX &pcm, WORD tag, std::vector<BYTE> &format);
+// Installs an ACM driver file (.acm exporting DriverProc) for this process only.
+bool AviAcmAddLocalDriver(const char *path);
 
 #endif

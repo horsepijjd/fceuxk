@@ -81,7 +81,8 @@ public:
 	BeginResult begin(const char *path, int width, int height, std::uint32_t rate, std::uint32_t scale,
 	                  unsigned audioRate, const FkAviSettings &settings, const FkAviOptions &options);
 	bool addVideo(const void *dib);
-	// Samples at sourceRate are resampled to the recording's rate when they differ.
+	// Mono 16-bit samples at the recording's rate. Samples at another sourceRate are
+	// dropped (returns false): the rate is locked while recording and never resampled.
 	bool addAudio(const std::int16_t *samples, unsigned count, unsigned sourceRate);
 	bool close();
 
@@ -93,6 +94,13 @@ public:
 	// Whole video frames used to cover the codec delay (dwStart or held frames).
 	unsigned compensationFrames() const { return delayFrames; }
 	unsigned leadingSilenceSamples() const { return leadSilence; }
+	// Delay declared by the audio format (MP3 nCodecDelay, VirtualDub's source) and the
+	// delay measured by the ACM round trip; codecDelaySamples() is the one used.
+	unsigned declaredDelaySamples() const { return declaredDelay; }
+	unsigned measuredDelaySamples() const { return measuredDelay; }
+	// Format tag of the recorded audio (SubFormat tag for WAVE_FORMAT_EXTENSIBLE), 0 without audio.
+	WORD audioTag() const { return recordedTag; }
+	std::uint64_t rejectedAudioSamples() const { return rejectedSamples; }
 
 private:
 	FkAviRecorder(const FkAviRecorder &);
@@ -102,7 +110,6 @@ private:
 	bool nextPart();
 	bool writePicture(const void *dib);
 	bool flushAudio();
-	void appendResampled(const std::int16_t *samples, unsigned count, unsigned sourceRate);
 	void releaseCodecs();
 
 	AviWriter writer;
@@ -128,10 +135,10 @@ private:
 	unsigned heldFrames;      // copies of the next picture still owed for frame compensation
 	std::uint64_t silenceRemainder; // audio clock remainder between video frames
 	std::vector<std::int16_t> pendingAudio;
-	// Resampler state for sound rate changes during a recording.
-	unsigned resampleRate;
-	std::uint64_t resamplePos;  // 32.32 position, 0 = resampleLast
-	std::int16_t resampleLast;
+	std::uint64_t rejectedSamples; // samples dropped because they came at another rate
+	unsigned declaredDelay;
+	unsigned measuredDelay;
+	WORD recordedTag;
 };
 
 #endif

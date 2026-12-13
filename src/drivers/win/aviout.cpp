@@ -2,6 +2,9 @@
 #include "fceu.h"
 #include "fk_avi.h"
 #include "fk_avi_recorder.h"
+#include "fk_avi_acm.h"
+
+#include <cstdlib>
 
 #include <vector>
 
@@ -86,6 +89,36 @@ int FCEUI_AviBegin(const char* fname)
 
 	//mbg 8/10/08 - if there is no sound when recording starts, then dont open the audio stream
 	const unsigned audio_rate = FSettings.SndRate > 0 ? unsigned(FSettings.SndRate) : 0;
+
+	// FCEUXK test hooks for scripted end-to-end checks (tests/fceuxk-avi/e2e-fceux.ps1):
+	//   FCEUXK_AVI_TEST_ACM_DRIVER  an .acm file installed for this process only, for
+	//                               codecs that are not installed system-wide
+	//   FCEUXK_AVI_TEST_AUDIO_TAG   hexadecimal format tag: with ACM compression on, record
+	//                               with the highest-bitrate format of that tag for the
+	//                               current sound rate instead of showing the selector
+	static bool test_driver_added = false;
+	char test_value[MAX_PATH];
+	DWORD test_length = GetEnvironmentVariableA("FCEUXK_AVI_TEST_ACM_DRIVER", test_value, sizeof(test_value));
+	if(!test_driver_added && test_length && test_length < sizeof(test_value))
+		test_driver_added = AviAcmAddLocalDriver(test_value);
+	std::vector<BYTE> test_format;
+	test_length = GetEnvironmentVariableA("FCEUXK_AVI_TEST_AUDIO_TAG", test_value, sizeof(test_value));
+	if(audio_rate && settings.acmCompression && test_length && test_length < sizeof(test_value))
+	{
+		WAVEFORMATEX pcm = {};
+		pcm.wFormatTag = WAVE_FORMAT_PCM;
+		pcm.nChannels = 1;
+		pcm.nSamplesPerSec = audio_rate;
+		pcm.wBitsPerSample = 16;
+		pcm.nBlockAlign = 2;
+		pcm.nAvgBytesPerSec = audio_rate * 2;
+		if(!AviAcmFindFormat(pcm, WORD(strtoul(test_value, NULL, 16)), test_format))
+		{
+			FCEUD_PrintError("FCEUXK_AVI_TEST_AUDIO_TAG: no ACM format with this tag encodes the current sound rate.");
+			return 0;
+		}
+		options.audioFormat = reinterpret_cast<const WAVEFORMATEX*>(&test_format[0]);
+	}
 
 	// FCEUI_GetDesiredFPS() is fixed point with 24 fractional bits.
 	avi_recorder = new FkAviRecorder();
