@@ -31,6 +31,7 @@
 
 using namespace fceuxk::net;
 
+
 FkQtNetOptions::FkQtNetOptions()
 	: host(true), port(kDefaultPort), spectate(false), lateJoin(false), rollback(false), maxPlayers(2),
 	  romTransfer(false), stateTransfer(true), udp(false), startState(false), spectators(true), sameDelay(true),
@@ -66,6 +67,7 @@ void PostToGui(const std::function<void()> &fn)
 void Listener(FK_NetEventKind kind, const std::string &text, void *)
 {
 	netActive = FK_NetActive();
+	FkQtNetUpdateSnapshot(true);
 	const int k = (int)kind;
 	PostToGui([k, text] {
 		FkQtNetDialogEvent(k, text);
@@ -299,6 +301,7 @@ void FkQtNetEmuPoll(void)
 	}
 	FK_NetPoll();
 	netActive = FK_NetActive();
+	FkQtNetUpdateSnapshot(false);
 }
 
 bool FkQtNetInGame(void)

@@ -21,6 +21,9 @@ void FkQtOpenWaitingGamesDialog(QWidget *parent);
 
 // A netglue event (FK_NetEventKind) posted by the listener in FkNetplay.cpp.
 void FkQtNetDialogEvent(int kind, const std::string &text);
+// Emulator lock held (any thread): captures the state the dialogs show, at most every 100 ms
+// unless forced.
+void FkQtNetUpdateSnapshot(bool force);
 
 // UI test driver: FCEUXK_NETUI_SCRIPT=<file> runs the commands of the file against the dialogs
 // (see FkNetplayDialog.cpp), FCEUXK_NETUI_LOG=<file> receives the results.

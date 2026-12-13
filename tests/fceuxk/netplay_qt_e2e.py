@@ -89,6 +89,11 @@ SCENARIOS = [
          peers=[("host", "Alice"), ("guest", "Bob")]),
     dict(name="udp-encryption-all", transport="udp", rollback=0, port=4273, encryption="all",
          peers=[("host", "Alice"), ("guest", "Bob")]),
+    # Single-peer scenarios for tests between machines (FK_E2E_ROLE); not run by default.
+    dict(name="cross-tcp", transport="tcp", rollback=1, port=4301, manual=True, peers=[]),
+    dict(name="cross-udp", transport="udp", rollback=1, port=4303, manual=True, peers=[]),
+    dict(name="cross-tcp-data", transport="tcp", rollback=1, port=4305, encryption="data", manual=True, peers=[]),
+    dict(name="cross-udp-all", transport="udp", rollback=0, port=4307, encryption="all", manual=True, peers=[]),
 ]
 
 
@@ -341,7 +346,7 @@ def main():
     frames = int(os.environ.get("FK_E2E_FRAMES", "600"))
     timeout = int(os.environ.get("FK_E2E_TIMEOUT", "150"))
     wanted = sys.argv[3:]
-    scenarios = [s for s in SCENARIOS if not wanted or s["name"] in wanted]
+    scenarios = [s for s in SCENARIOS if ((s["name"] in wanted) if wanted else not s.get("manual"))]
     os.makedirs(out, exist_ok=True)
     role = os.environ.get("FK_E2E_ROLE")
     if role:

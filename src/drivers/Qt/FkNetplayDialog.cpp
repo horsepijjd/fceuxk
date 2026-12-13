@@ -45,7 +45,9 @@
 #include "../../fceuxk/session.h"
 
 #include <atomic>
+#include <chrono>
 #include <memory>
+#include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -126,7 +128,9 @@ QCheckBox *NewCheck(const QString &text, const char *name)
 	return c;
 }
 
-// The netplay state the dialogs show, read once per refresh with the emulator lock.
+// The netplay state the dialogs show. The emulator thread captures it (FkQtNetUpdateSnapshot, with
+// the emulator lock it already holds), so refreshing the dialogs does not compete with emulation
+// for the emulator lock.
 struct Snapshot
 {
 	bool active, inGame, host;
@@ -135,19 +139,13 @@ struct Snapshot
 	Snapshot() : active(false), inGame(false), host(false) {}
 };
 
+std::mutex snapshotLock;
+Snapshot snapshot;
+
 Snapshot TakeSnapshot(void)
 {
-	Snapshot s;
-	FCEU_WRAPPER_SCOPED_LOCK();
-	s.active = FK_NetActive();
-	s.inGame = FK_NetInGame();
-	s.host = FK_NetIsHost();
-	if (s.active)
-	{
-		s.lobby = FK_NetLobby();
-		s.status = FK_NetStatusText();
-	}
-	return s;
+	std::lock_guard<std::mutex> lock(snapshotLock);
+	return snapshot;
 }
 
 // Waiting-games selection (fingerprint pinning for the join).
@@ -486,6 +484,7 @@ public:
 			isHost = FK_NetIsHost();
 			if (active && isHost && !FK_NetStartGame(error))
 				status->setText(Q(error));
+			FkQtNetUpdateSnapshot(true);
 		}
 		if (active)
 		{
@@ -517,11 +516,7 @@ public:
 	{
 		if (FkQtNetActive())
 		{
-			bool inGame;
-			{
-				FCEU_WRAPPER_SCOPED_LOCK();
-				inGame = FK_NetInGame();
-			}
+			const bool inGame = TakeSnapshot().inGame;
 			if (inGame)
 			{
 				QMessageBox box(QMessageBox::Question, tr("Network Play"), tr("Leave the online game?"),
@@ -1153,6 +1148,26 @@ void FkQtOpenWaitingGamesDialog(QWidget *parent)
 	RefreshAll();
 }
 
+void FkQtNetUpdateSnapshot(bool force)
+{
+	static std::chrono::steady_clock::time_point next;
+	const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+	if (!force && now < next)
+		return;
+	next = now + std::chrono::milliseconds(100);
+	Snapshot s;
+	s.active = FK_NetActive();
+	s.inGame = FK_NetInGame();
+	s.host = FK_NetIsHost();
+	if (s.active)
+	{
+		s.lobby = FK_NetLobby();
+		s.status = FK_NetStatusText();
+	}
+	std::lock_guard<std::mutex> lock(snapshotLock);
+	snapshot = s;
+}
+
 void FkQtNetDialogEvent(int kind, const std::string &text)
 {
 	NetplayDialog *d = netDialog;
@@ -1216,6 +1231,7 @@ void FkQtNetDialogEvent(int kind, const std::string &text)
 // FCEUXK_NETUI_SCRIPT=<file>, one command per line ("#" comments), run from a GUI timer:
 //   menu network|encryption|waiting|disconnect|advanced   trigger the Netplay menu action
 //   set <name> <value>     line edit text, combo box item text, check box / radio button 0|1
+//   select <name> <row>    list or combo box row
 //   click <name>           click a button (also check boxes and radio buttons)
 //   enter <name>           Return in a line edit
 //   wait <name> <seconds> [<regex>]   until the widget is visible (and its text matches)
@@ -1397,6 +1413,25 @@ bool UiCommand(const QString &line)
 		}
 		emit e->returnPressed();
 		UiLog("OK " + line);
+		return true;
+	}
+	if (cmd == "select")
+	{
+		bool ok = false;
+		const int row = rest.toInt();
+		if (QListWidget *list = qobject_cast<QListWidget *>(w))
+		{
+			ok = row >= 0 && row < list->count();
+			if (ok)
+				list->setCurrentRow(row);
+		}
+		else if (QComboBox *c = qobject_cast<QComboBox *>(w))
+		{
+			ok = row >= 0 && row < c->count();
+			if (ok)
+				c->setCurrentIndex(row);
+		}
+		UiLog((ok ? "OK " : "FAIL ") + line);
 		return true;
 	}
 	if (cmd == "set")
