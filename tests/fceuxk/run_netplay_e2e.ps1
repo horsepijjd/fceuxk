@@ -23,7 +23,10 @@ param(
 	[string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'fceuxk-netplay-e2e'),
 	[string[]]$Only = @(),
 	[int]$Frames = 600,
-	[int]$TimeoutSeconds = 150
+	[int]$TimeoutSeconds = 150,
+	# Optional stock FCEUX (e.g. 2.8.1 win64 fceux64.exe): movie segments are also replayed there
+	# (tests/fceuxk/movie_trace.lua) and must match the live RAM hashes.
+	[string]$StockExe = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'movie_replay.ps1')
@@ -218,6 +221,16 @@ foreach ($s in $scenarios) {
 			}
 			Check ($rp.Ended -and $rp.Records -eq $header.Records -and $offset -ge 0 -and $same -gt 100 -and $diff -eq 0 -and $saves -gt 0 -and $savesDiff -eq 0) `
 				"$n movie segment $($m + 1) replayed offline in sync ($same frames equal, $diff different; battery equal at $($saves - $savesDiff) of $saves checks)"
+			if ($StockExe) {
+				$st = Invoke-MovieReplay $StockExe $movies[$m].FullName $romBytes 'netplay-test.nes' (Join-Path $dir "stock-$k-$m") $otherSav 120 @{} (Join-Path $PSScriptRoot 'movie_trace.lua')
+				$ok = 0; $cmp = 0
+				for ($f = 0; $f -lt $header.Records -and $offset + $f -lt $Frames; $f++) {
+					$cmp++
+					$live = $logs[$k].Frames[$offset + $f]
+					if ($st.Frames[$f] -and $live -and $st.Frames[$f][1] -eq ($live -split ' ')[0]) { $ok++ }
+				}
+				Check ($st.Ended -and $st.Records -eq $header.Records -and $cmp -gt 100 -and $ok -eq $cmp) "$n movie segment $($m + 1) plays in sync in stock FCEUX ($ok of $cmp frames)"
+			}
 		}
 		$recs = @([regex]::Matches($text, '(?m)^\|.*$') | ForEach-Object { $_.Value.TrimEnd() })
 		$records += ,$recs

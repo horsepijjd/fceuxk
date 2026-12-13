@@ -26,6 +26,9 @@ param(
 	[int[]]$Players = @(1, 2, 3, 4),
 	# Player counts for the FDS game (generated disk image and BIOS stub, modified disk saves).
 	[int[]]$FdsPlayers = @(2),
+	# Optional stock FCEUX (e.g. 2.8.1 win64 fceux64.exe): every movie segment is also replayed there
+	# (tests/fceuxk/movie_trace.lua logs the RAM hash) and must match the FCEUXK replay.
+	[string]$StockExe = '',
 	[string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'fceuxk-kaillera-e2e'),
 	[string]$VS2019 = 'C:\Program Files (x86)\Microsoft Visual Studio\2019\Professional'
 )
@@ -253,6 +256,12 @@ function Run-Game([int]$n, [switch]$Fds) {
 			"$what$($header.Records) records, replay ended: $($r.Ended) after $($r.Records), $same equal, $diff different"
 			Check ($r.Ended -and $r.Records -eq $header.Records -and $header.Records -gt 100) ($what + 'plays to its end offline')
 			Check ($offset -ge 0 -and $diff -eq 0) ($what + 'replays in sync with the live game (RAM+battery CRC per frame)')
+			if ($StockExe) {
+				$st = Invoke-MovieReplay $StockExe $segments[$s].FullName $romBytes $romFile (Join-Path $OutDir "n$n$fdsTag\stock-p$($c.Player)-s$($s + 1)") $otherSav 120 $replayFiles (Join-Path $PSScriptRoot 'movie_trace.lua')
+				$ok = 0
+				for ($f = 0; $f -lt $header.Records; $f++) { if ($st.Frames[$f] -and $r.Frames[$f] -and $st.Frames[$f][1] -eq $r.Frames[$f][1]) { $ok++ } }
+				Check ($st.Ended -and $st.Records -eq $header.Records -and $ok -eq $header.Records) ($what + "plays in sync in stock FCEUX ($ok of $($header.Records) frames with the same RAM)")
+			}
 		}		if ($c.Player -gt 1) {
 			$now = [IO.File]::ReadAllBytes((Join-Path $c.Dir $saveFile))
 			Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($c.Sav)) ($who + 'own .sav untouched (player 1''s save stayed in memory)')
