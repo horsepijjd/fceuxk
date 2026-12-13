@@ -216,6 +216,11 @@ static bool bgRunForced = false;
 static bool initialized = false;
 static bool trustOpen = false;
 
+bool FK_NetWinForcedBackgroundRun(void)
+{
+	return bgRunForced;
+}
+
 static void UpdateNetwin(void);
 static void UpdateSecurity(void);
 static void UpdateAdvanced(void);
