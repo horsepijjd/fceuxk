@@ -578,6 +578,10 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
     <ClCompile Include="..\src\drivers\win\archive.cpp" />
     <ClCompile Include="..\src\drivers\win\args.cpp" />
     <ClCompile Include="..\src\drivers\win\aviout.cpp" />
+    <ClCompile Include="..\src\drivers\win\fk_avi.cpp" />
+    <ClCompile Include="..\src\drivers\win\fk_avi_acm.cpp" />
+    <ClCompile Include="..\src\drivers\win\fk_avi_recorder.cpp" />
+    <ClCompile Include="..\src\drivers\win\fk_avi_writer.cpp" />
     <ClCompile Include="..\src\drivers\win\cdlogger.cpp" />
     <ClCompile Include="..\src\drivers\win\cheat.cpp" />
     <ClCompile Include="..\src\drivers\win\common.cpp" />
@@ -1044,6 +1048,11 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
     <ClInclude Include="..\src\drivers\common\scalebit.h" />
     <ClInclude Include="..\src\drivers\common\vidblit.h" />
     <ClInclude Include="..\src\drivers\win\archive.h" />
+    <ClInclude Include="..\src\drivers\win\fk_avi.h" />
+    <ClInclude Include="..\src\drivers\win\fk_avi_acm.h" />
+    <ClInclude Include="..\src\drivers\win\fk_avi_recorder.h" />
+    <ClInclude Include="..\src\drivers\win\fk_avi_resource.h" />
+    <ClInclude Include="..\src\drivers\win\fk_avi_writer.h" />
     <ClInclude Include="..\src\drivers\win\args.h" />
     <ClInclude Include="..\src\drivers\win\cdlogger.h" />
     <ClInclude Include="..\src\drivers\win\cheat.h" />
@@ -1362,6 +1371,7 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\drivers\win\res.rc" />
+    <ResourceCompile Include="..\src\drivers\win\fk_avi.rc" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\..\tasedit\psd\bmp\te_green_arrow.bmp" />
