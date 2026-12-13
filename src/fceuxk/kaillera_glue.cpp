@@ -11,10 +11,13 @@
 #include <chrono>
 #include <mutex>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace
 {
+void LogTiming(void);
+
 class SessionCore : public FK_KSyncCore
 {
 public:
@@ -41,6 +44,7 @@ public:
 	void ChatSystem(const char *message) { FK_ChatSystem(message); }
 	void Synchronized(bool startup)
 	{
+		LogTiming();
 		// After a savestate FK_SessionApplyState already started the new segment if it owned
 		// the movie; player 1 stopped its own movie before loading the state locally.
 		if (startup || !FK_AutoMovieIsOwned())
@@ -65,6 +69,21 @@ std::vector<Event> events;
 const std::chrono::seconds kInputTimeout(30);
 uint32_t testSeed = 0;
 uint32_t testFrame = 0;
+
+// Tests: FCEUXK_KAILLERA_TIMING=<file> appends one line per synchronization:
+// "startup|state <ticks> <seconds> <bytes>" (bytes: the hellos of every player, or the state).
+void LogTiming(void)
+{
+	const char *path = getenv("FCEUXK_KAILLERA_TIMING");
+	if (!path || !path[0])
+		return;
+	FILE *f = fopen(path, "a");
+	if (!f)
+		return;
+	const FK_KSync::SyncStats &s = sync.LastSync();
+	fprintf(f, "%s %llu %.3f %u\n", s.startup ? "startup" : "state", (unsigned long long)s.ticks, s.seconds, (unsigned)s.bytes);
+	fclose(f);
+}
 
 uint8_t TestPad(void)
 {

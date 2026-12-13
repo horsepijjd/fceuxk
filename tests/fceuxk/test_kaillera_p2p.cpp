@@ -121,7 +121,7 @@ int main(int argc, char **argv)
 
 	uint8_t buf[256];
 	Check(FK_KNModifyPlayValues(buf, 2) == -1, "no game: modifyPlayValues returns -1");
-	Check(FK_KNModifyPlayValues(buf, 0) == -1 && FK_KNModifyPlayValues(buf, 65) == -1, "invalid sizes rejected");
+	Check(FK_KNModifyPlayValues(buf, 0) == -1 && FK_KNModifyPlayValues(buf, 33) == -1, "invalid sizes rejected");
 	Check(!FK_KNOpenPeer("", port, "Alice", "Not Listed"), "cannot host a game outside the list");
 
 	const char *nick = host ? "Alice" : "Bob";

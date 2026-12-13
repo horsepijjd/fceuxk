@@ -32,7 +32,7 @@ struct Infos
 };
 
 const int kRing = 8192;
-const int kSlot = 64;
+const int kSlot = 32;            // the real n02 peer-to-peer limit (p2p_modify_play_values)
 const int kChat = 256;
 
 struct ChatMsg
@@ -63,6 +63,7 @@ int me = -1;                    // player index 0-3
 int players = 0;
 int delay = 3;
 LONG calls = 0;
+int gameSize = 0;                // the value size of this game (Kaillera servers need a fixed size)
 LONG chatSeen = 0;
 bool inGame = false;
 bool droppedSeen[4];
@@ -235,6 +236,7 @@ extern "C" __declspec(dllexport) int WINAPI kailleraSelectServerDialog(HWND pare
 			me = -1;
 	}
 	calls = 0;
+	gameSize = 0;
 	chatSeen = 0;
 	memset(droppedSeen, 0, sizeof(droppedSeen));
 
@@ -275,6 +277,12 @@ extern "C" __declspec(dllexport) int WINAPI kailleraModifyPlayValues(void *value
 {
 	if (!inGame || me < 0 || size < 1 || size > kSlot || shared->ended[me])
 		return -1;
+	if (gameSize && size != gameSize)
+	{
+		Log("value size changed from %d to %d", gameSize, size);
+		return -1;
+	}
+	gameSize = size;
 	const LONG c = calls++;
 	// The ring is shared: wait until every active player has read the slot we overwrite.
 	DWORD start = GetTickCount();

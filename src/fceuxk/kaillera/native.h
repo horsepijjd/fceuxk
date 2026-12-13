@@ -40,7 +40,7 @@ int FK_KNInit(void);                     // starts the network thread; 0 on succ
 int FK_KNShutdown(void);                 // disconnects, stops the thread
 // Copies the strings. May be called again (e.g. after a ROM folder rescan) to replace the list.
 int FK_KNSetInfos(const FK_KailleraInfos *infos);
-// One call per frame with this player's values (size bytes, 1-64). values must have room for
+// One call per frame with this player's values (size bytes, 1-32). values must have room for
 // 8 * size bytes. Returns the number of bytes received (all players' values concatenated, player
 // 1 first), 0 during the first frames of input delay, or -1 when the game ended or the
 // connection was lost. Blocks until the other players' input of the frame arrives.

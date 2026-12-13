@@ -10,18 +10,12 @@
 
 #include <zlib.h>
 
+#include <chrono>
 #include <stdio.h>
 #include <string.h>
 
 namespace
 {
-enum
-{
-	OP_NONE = 0,
-	OP_BEGIN = 1,
-	OP_DATA = 2
-};
-
 enum
 {
 	KIND_HELLO = 1,
@@ -37,6 +31,18 @@ enum
 
 const size_t kBatteryRawLimit = FK_BATTERY_SIZE_LIMIT + 6 + 4 * 255;   // FK_SessionApplyBattery's limit
 const size_t kSentChatKept = 16;
+const uint8_t kSeqMask = 0x03;        // data control byte bits 1-0
+const size_t kFrameExtra = 8;         // framed blob: uint32 size + blob + uint32 CRC-32
+
+bool ZeroFrom(const uint8_t *slot, size_t from)
+{
+	for (size_t i = from; i < FK_KSYNC_PAYLOAD; i++)
+	{
+		if (slot[i])
+			return false;
+	}
+	return true;
+}
 
 uint32_t Le32(const uint8_t *p)
 {
@@ -64,10 +70,17 @@ std::string PlayerText(int index)
 	snprintf(buf, sizeof(buf), "Player %d", index + 1);
 	return buf;
 }
+
+uint64_t NowUs()
+{
+	return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 }
 
 FK_KSync::FK_KSync()
-	: core(NULL), mode(MODE_IDLE), ticks(0), nextId(1), stateAllowed(false), stateInFlight(false),
+	: core(NULL), mode(MODE_IDLE), ticks(0), syncStartTick(0), syncStartUs(0), syncBytes(0),
+	  stateAllowed(false), stateInFlight(false),
 	  localRomKnown(false)
 {
 	memset(absent, 0, sizeof(absent));
@@ -99,7 +112,10 @@ bool FK_KSync::Start(const FK_KSyncTransport &t, FK_KSyncCore *c, const FK_KSync
 	mode = MODE_STARTUP;
 	endReason.clear();
 	ticks = 0;
-	nextId = 1;
+	syncStartTick = 0;
+	syncStartUs = 0;
+	syncBytes = 0;
+	lastSync = SyncStats();
 	outgoing.clear();
 	for (int i = 0; i < FK_KSYNC_MAX_SLOTS; i++)
 	{
@@ -123,13 +139,7 @@ bool FK_KSync::Start(const FK_KSyncTransport &t, FK_KSyncCore *c, const FK_KSync
 			err = "Could not read the game's settings or battery save.";
 			return false;
 		}
-		Outgoing out;
-		out.id = nextId++;
-		out.kind = KIND_HELLO;
-		out.bytes.swap(hello);
-		out.offset = 0;
-		out.begun = false;
-		outgoing.push_back(out);
+		Queue(KIND_HELLO, hello);
 		if (transport.chatSend)
 		{
 			char sentinel[8];
@@ -188,33 +198,45 @@ std::vector<uint8_t> FK_KSync::BuildHello()
 	return h;
 }
 
+void FK_KSync::Queue(uint8_t kind, const std::vector<uint8_t> &blob)
+{
+	Outgoing out;
+	out.kind = kind;
+	Append32(out.bytes, (uint32_t)blob.size());
+	out.bytes.insert(out.bytes.end(), blob.begin(), blob.end());
+	Append32(out.bytes, FK_Crc32(0, &blob[0], blob.size()));
+	out.offset = 0;
+	out.chunks = 0;
+	out.begun = false;
+	outgoing.push_back(out);
+}
+
 void FK_KSync::BuildSend(uint8_t *out, uint8_t pad)
 {
 	memset(out, 0, FK_KSYNC_PAYLOAD);
-	out[0] = FK_KSYNC_MAGIC;
-	out[1] = pad;
 	if (outgoing.empty())
+	{
+		out[0] = FK_KSYNC_IDLE;
+		out[1] = pad;
 		return;
+	}
 	Outgoing &o = outgoing.front();
-	Put32(out + 4, o.id);
 	if (!o.begun)
 	{
-		out[2] = OP_BEGIN;
-		out[3] = 5;
-		Put32(out + 8, (uint32_t)o.bytes.size());
-		out[12] = o.kind;
-		Put32(out + 13, FK_Crc32(0, &o.bytes[0], o.bytes.size()));
+		out[0] = FK_KSYNC_BEGIN;
+		out[1] = pad;
+		out[2] = o.kind;
 		o.begun = true;
 		return;
 	}
+	// A data tick is never a frame on any peer, so the pad is left out.
 	size_t chunk = o.bytes.size() - o.offset;
 	if (chunk > FK_KSYNC_CHUNK)
 		chunk = FK_KSYNC_CHUNK;
-	out[2] = OP_DATA;
-	out[3] = (uint8_t)chunk;
-	Put32(out + 8, (uint32_t)o.offset);
-	memcpy(out + 12, &o.bytes[o.offset], chunk);
+	out[0] = (uint8_t)(FK_KSYNC_DATA | (o.chunks & kSeqMask));
+	memcpy(out + 1, &o.bytes[o.offset], chunk);
 	o.offset += chunk;
+	o.chunks++;
 	if (o.offset >= o.bytes.size())
 		outgoing.erase(outgoing.begin());
 }
@@ -244,6 +266,8 @@ FK_KSync::StepResult FK_KSync::Step(uint8_t localPad, uint8_t joy[4])
 	const int slots = received / FK_KSYNC_PAYLOAD;
 	const bool frame = mode == MODE_PLAYING;   // decided before this tick is processed
 	ticks++;
+	if (ticks == 1)
+		syncStartUs = NowUs();   // startup timing starts with the first tick
 	uint8_t pads[4] = { 0, 0, 0, 0 };
 	for (int i = 0; i < options.playerCount; i++)
 	{
@@ -254,14 +278,19 @@ FK_KSync::StepResult FK_KSync::Step(uint8_t localPad, uint8_t joy[4])
 			incoming[i] = Incoming();
 			continue;
 		}
-		if (slot[0] != FK_KSYNC_MAGIC)
+		if (slot[0] == FK_KSYNC_MAGIC_FKK1)
+		{
+			Fail(PlayerText(i) + " is running an older FCEUXK version (Kaillera protocol FKK1). Everyone needs the same FCEUXK version.");
+			return STEP_ENDED;
+		}
+		if (slot[0] != FK_KSYNC_IDLE && slot[0] != FK_KSYNC_BEGIN && (slot[0] & ~kSeqMask) != FK_KSYNC_DATA)
 		{
 			Fail(PlayerText(i) + " is not running FCEUXK (Kaillera protocol mismatch).");
 			return STEP_ENDED;
 		}
-		if (i < 4)
+		if (i < 4 && (slot[0] & ~kSeqMask) != FK_KSYNC_DATA)
 			pads[i] = slot[1];
-		if (!ProcessSlot(i, slot))
+		if (!ProcessSlot(i, slot, frame))
 			return STEP_ENDED;
 	}
 	if (mode == MODE_STARTUP)
@@ -285,36 +314,34 @@ FK_KSync::StepResult FK_KSync::Step(uint8_t localPad, uint8_t joy[4])
 	return STEP_SYNC;
 }
 
-bool FK_KSync::ProcessSlot(int index, const uint8_t *slot)
+bool FK_KSync::ProcessSlot(int index, const uint8_t *slot, bool frame)
 {
-	const uint8_t op = slot[2];
-	const uint8_t len = slot[3];
-	if (op == OP_NONE)
-		return true;
-	const uint32_t id = Le32(slot + 4);
-	const uint32_t arg = Le32(slot + 8);
 	Incoming &in = incoming[index];
-	if (op == OP_BEGIN)
+	if (slot[0] == FK_KSYNC_IDLE)
 	{
-		if (len < 5)
+		if (!ZeroFrom(slot, 2))
+		{
+			Fail(PlayerText(index) + " sent malformed Kaillera data.");
+			return false;
+		}
+		return true;
+	}
+	if (slot[0] == FK_KSYNC_BEGIN)
+	{
+		const uint8_t kind = slot[2];
+		if (!ZeroFrom(slot, 3))
 		{
 			Fail(PlayerText(index) + " sent a malformed Kaillera transfer.");
 			return false;
 		}
-		const uint8_t kind = slot[12];
 		if (in.active)
 		{
 			Fail(PlayerText(index) + " started a transfer before finishing the previous one.");
 			return false;
 		}
-		if (arg == 0)
-		{
-			Fail(PlayerText(index) + " sent an empty transfer.");
-			return false;
-		}
 		if (kind == KIND_HELLO)
 		{
-			if (mode != MODE_STARTUP || hellos[index].done || arg > FK_KSYNC_HELLO_LIMIT)
+			if (mode != MODE_STARTUP || hellos[index].done)
 			{
 				Fail(PlayerText(index) + " sent an unexpected game setup.");
 				return false;
@@ -322,60 +349,93 @@ bool FK_KSync::ProcessSlot(int index, const uint8_t *slot)
 		}
 		else if (kind == KIND_STATE)
 		{
-			if (index != 0 || mode != MODE_PLAYING || !stateAllowed || arg > FK_STATE_SIZE_LIMIT)
+			if (index != 0 || mode != MODE_PLAYING || !stateAllowed)
 			{
 				Fail(PlayerText(index) + " sent a savestate that this game does not allow.");
 				return false;
 			}
 			mode = MODE_TRANSFER;   // from the next tick on, emulation waits for the state
-			if (core)
-			{
-				char msg[120];
-				snprintf(msg, sizeof(msg), options.localPlayer == 1 ? "Kaillera: sending your savestate (%u KB) to the other players..."
-					: "Kaillera: receiving player 1's savestate (%u KB)...", (unsigned)((arg + 1023) / 1024));
-				core->ChatSystem(msg);
-			}
+			syncStartTick = ticks - 1;
+			syncStartUs = NowUs();
+			syncBytes = 0;
 		}
 		else
 		{
 			Fail(PlayerText(index) + " sent an unknown kind of Kaillera transfer.");
 			return false;
 		}
+		in = Incoming();
 		in.active = true;
-		in.id = id;
 		in.kind = kind;
-		in.total = arg;
-		in.crc = Le32(slot + 13);
-		in.bytes.clear();
-		in.bytes.reserve(arg);
 		return true;
 	}
-	if (op == OP_DATA)
+	// Data (Step checked the control byte).
+	// in.active implies STARTUP (hello) or TRANSFER (savestate): never a frame tick.
+	if (!in.active || frame || (slot[0] & kSeqMask) != (in.chunks & kSeqMask))
 	{
-		if (!in.active || id != in.id || arg != in.bytes.size() || len == 0 || len > FK_KSYNC_CHUNK ||
-			(size_t)len > in.total - in.bytes.size())
-		{
-			Fail(PlayerText(index) + " sent Kaillera transfer data out of order.");
-			return false;
-		}
-		in.bytes.insert(in.bytes.end(), slot + 12, slot + 12 + len);
-		if (in.bytes.size() < in.total)
-			return true;
-		if (FK_Crc32(0, &in.bytes[0], in.bytes.size()) != in.crc)
-		{
-			Fail(PlayerText(index) + "'s Kaillera transfer is corrupt (CRC mismatch).");
-			return false;
-		}
-		std::vector<uint8_t> bytes;
-		bytes.swap(in.bytes);
-		const uint8_t kind = in.kind;
-		in = Incoming();
-		return BlobComplete(index, kind, bytes);
+		Fail(PlayerText(index) + " sent Kaillera transfer data out of order.");
+		return false;
 	}
-	Fail(PlayerText(index) + " sent an unknown Kaillera command.");
-	return false;
+	size_t len = FK_KSYNC_CHUNK;
+	if (in.total)
+	{
+		const size_t left = in.total + kFrameExtra - in.bytes.size();
+		if (len > left)
+			len = left;
+		if (!ZeroFrom(slot, 1 + len))
+		{
+			Fail(PlayerText(index) + " sent a malformed Kaillera transfer.");
+			return false;
+		}
+	}
+	in.bytes.insert(in.bytes.end(), slot + 1, slot + 1 + len);
+	in.chunks++;
+	if (!in.total)
+	{
+		// The first chunk is the blob size.
+		const uint32_t size = Le32(&in.bytes[0]);
+		if (size == 0)
+		{
+			Fail(PlayerText(index) + " sent an empty transfer.");
+			return false;
+		}
+		if (in.kind == KIND_HELLO && size > FK_KSYNC_HELLO_LIMIT)
+		{
+			Fail(PlayerText(index) + " sent an unexpected game setup.");
+			return false;
+		}
+		if (in.kind == KIND_STATE)
+		{
+			if (size > FK_STATE_SIZE_LIMIT)
+			{
+				Fail(PlayerText(index) + " sent a savestate that this game does not allow.");
+				return false;
+			}
+			if (core)
+			{
+				char msg[120];
+				snprintf(msg, sizeof(msg), options.localPlayer == 1 ? "Kaillera: sending your savestate (%u KB) to the other players..."
+					: "Kaillera: receiving player 1's savestate (%u KB)...", (unsigned)((size + 1023) / 1024));
+				core->ChatSystem(msg);
+			}
+		}
+		in.total = size;
+		in.bytes.reserve(size + kFrameExtra);
+		return true;
+	}
+	if (in.bytes.size() < in.total + kFrameExtra)
+		return true;
+	const uint8_t *blob = &in.bytes[4];
+	if (FK_Crc32(0, blob, in.total) != Le32(blob + in.total))
+	{
+		Fail(PlayerText(index) + "'s Kaillera transfer is corrupt (CRC mismatch).");
+		return false;
+	}
+	std::vector<uint8_t> bytes(blob, blob + in.total);
+	const uint8_t kind = in.kind;
+	in = Incoming();
+	return BlobComplete(index, kind, bytes);
 }
-
 bool FK_KSync::BlobComplete(int index, uint8_t kind, std::vector<uint8_t> &bytes)
 {
 	if (kind == KIND_HELLO)
@@ -389,8 +449,15 @@ bool FK_KSync::BlobComplete(int index, uint8_t kind, std::vector<uint8_t> &bytes
 	if (options.localPlayer == 1)
 		stateInFlight = false;
 	mode = MODE_PLAYING;
+	lastSync = SyncStats();
+	lastSync.ticks = ticks - syncStartTick;
+	lastSync.seconds = (NowUs() - syncStartUs) / 1e6;
+	lastSync.bytes = bytes.size();
 	core->Synchronized(false);
-	core->ChatSystem("Kaillera: savestate synchronized.");
+	char msg[120];
+	snprintf(msg, sizeof(msg), "Kaillera: savestate synchronized (%u KB in %.1f s).",
+		(unsigned)((bytes.size() + 1023) / 1024), lastSync.seconds);
+	core->ChatSystem(msg);
 	return true;
 }
 
@@ -472,6 +539,7 @@ bool FK_KSync::ParseHello(int index, const std::vector<uint8_t> &b)
 	}
 	h.done = true;
 	hellos[index] = h;
+	syncBytes += b.size();
 	return true;
 }
 
@@ -532,10 +600,15 @@ void FK_KSync::FinishStartup()
 		names[i] = hellos[i].name;
 		hellos[i] = Hello();
 	}
+	lastSync = SyncStats();
+	lastSync.startup = true;
+	lastSync.ticks = ticks;
+	lastSync.seconds = (NowUs() - syncStartUs) / 1e6;
+	lastSync.bytes = syncBytes;
 	core->Synchronized(true);
-	char msg[160];
-	snprintf(msg, sizeof(msg), "Kaillera: game synchronized with %d player%s; savestate transfers %s.",
-		present, present == 1 ? "" : "s", stateAllowed ? "allowed" : "off");
+	char msg[200];
+	snprintf(msg, sizeof(msg), "Kaillera: game synchronized with %d player%s in %.1f s; savestate transfers %s.",
+		present, present == 1 ? "" : "s", lastSync.seconds, stateAllowed ? "allowed" : "off");
 	core->ChatSystem(msg);
 }
 
@@ -548,13 +621,7 @@ bool FK_KSync::SendState(const std::vector<uint8_t> &state)
 {
 	if (!CanSendState() || state.empty() || state.size() > FK_STATE_SIZE_LIMIT)
 		return false;
-	Outgoing out;
-	out.id = nextId++;
-	out.kind = KIND_STATE;
-	out.bytes = state;
-	out.offset = 0;
-	out.begun = false;
-	outgoing.push_back(out);
+	Queue(KIND_STATE, state);
 	stateInFlight = true;
 	return true;
 }
@@ -652,10 +719,10 @@ void FK_KSync::Progress(uint64_t *done, uint64_t *total, bool *sending) const
 		{
 			if (i == options.localPlayer - 1)
 				continue;
-			if (incoming[i].active)
+			if (incoming[i].active && incoming[i].total)
 			{
 				d += incoming[i].bytes.size();
-				t += incoming[i].total;
+				t += incoming[i].total + kFrameExtra;
 			}
 		}
 	}

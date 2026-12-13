@@ -774,7 +774,7 @@ inline bool ProcessGameStuff(){
 			if (ki.inst.type == DATA) {
 				if (ki.len != P2PCORE.DATALEN)
 					continue;
-				char data[64];
+				char data[32];
 				ki.load_bytes(data, P2PCORE.DATALEN);
 				P2PCORE.PEERDATA.put_data(data, P2PCORE.DATALEN);
 			} else if (ki.inst.type == CHAT) {
@@ -796,7 +796,7 @@ inline bool ProcessGameStuff(){
 }
 
 int p2p_modify_play_values(void *values, int size){
-	if (!p2p_is_connected() || size < 1 || size > 64)   // FCEUXK: 64-byte sync payloads
+	if (!p2p_is_connected() || size < 1 || size > 32)
 		return -1;
 	n02_TRACE();//TRACE
 	if (P2PCORE.status > 1) {
