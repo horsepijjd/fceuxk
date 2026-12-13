@@ -638,6 +638,25 @@ if (NOT MINIZIP_FOUND)
 	)
 endif()
 
+# FCEUXK portable core (src/fceuxk). The No-Intro ROM database (fceuxk/romdb.bin) is compiled
+# into a generated source; Win32 vcxproj builds embed it as a resource instead.
+set(FK_ROMDB_BIN ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb.bin)
+set(FK_ROMDB_CPP ${CMAKE_CURRENT_BINARY_DIR}/fk_romdb_blob.cpp)
+add_custom_command(OUTPUT ${FK_ROMDB_CPP}
+	COMMAND ${CMAKE_COMMAND} -DINPUT=${FK_ROMDB_BIN} -DOUTPUT=${FK_ROMDB_CPP}
+		-P ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb_embed.cmake
+	DEPENDS ${FK_ROMDB_BIN} ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb_embed.cmake
+	COMMENT "Embedding the FCEUXK ROM database")
+
+set(SRC_FCEUXK
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/sha256.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/fsutil.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romcatalog.cpp
+	${FK_ROMDB_CPP}
+)
+list(APPEND SRC_CORE ${SRC_FCEUXK})
+
 set(SRC_DRIVERS_COMMON
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/common/args.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/common/cheat.cpp

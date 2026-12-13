@@ -749,6 +749,11 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
     <ClCompile Include="..\src\utils\timeStamp.cpp" />
     <ClCompile Include="..\src\utils\unzip.cpp" />
     <ClCompile Include="..\src\utils\xstring.cpp" />
+    <ClCompile Include="..\src\drivers\win\fk_core.cpp" />
+    <ClCompile Include="..\src\fceuxk\romcatalog.cpp" />
+    <ClCompile Include="..\src\fceuxk\fsutil.cpp" />
+    <ClCompile Include="..\src\fceuxk\romdb.cpp" />
+    <ClCompile Include="..\src\fceuxk\sha256.cpp" />
     <ClCompile Include="..\src\lua\src\lapi.c">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
@@ -1024,6 +1029,13 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
   <ItemGroup>
     <ClInclude Include="..\src\asm.h" />
     <ClInclude Include="..\src\cart.h" />
+    <ClInclude Include="..\src\drivers\win\fk_core_res.h" />
+    <ClInclude Include="..\src\drivers\win\fk_core.h" />
+    <ClInclude Include="..\src\fceuxk\version.h" />
+    <ClInclude Include="..\src\fceuxk\romcatalog.h" />
+    <ClInclude Include="..\src\fceuxk\fsutil.h" />
+    <ClInclude Include="..\src\fceuxk\romdb.h" />
+    <ClInclude Include="..\src\fceuxk\sha256.h" />
     <ClInclude Include="..\src\cheat.h" />
     <ClInclude Include="..\src\conddebug.h" />
     <ClInclude Include="..\src\debug.h" />
@@ -1362,6 +1374,7 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\drivers\win\res.rc" />
+    <ResourceCompile Include="..\src\drivers\win\fk_core.rc" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\..\tasedit\psd\bmp\te_green_arrow.bmp" />

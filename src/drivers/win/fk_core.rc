@@ -1,0 +1,9 @@
+// FCEUXK core stream resources: ROM database, Matterbridge and automatic movie dialogs.
+#include <windows.h>
+#include "fceuxk_resource.h"
+#include "fk_core_res.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+// No-Intro ROM database (scripts/fceuxk-romdb.ps1). Path is relative to this file.
+IDR_FK_ROMDB RCDATA "..\\..\\fceuxk\\romdb.bin"
