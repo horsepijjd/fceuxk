@@ -415,6 +415,15 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
     <ClInclude Include="..\src\fceuxk\net\tls.h" />
     <ClInclude Include="..\src\fceuxk\net\udp.h" />
   </ItemGroup>
+  <!-- FCEUXK native netplay: FCEUX glue (all ports) and the Win32 Network Play dialogs -->
+  <ItemGroup>
+    <ClCompile Include="..\src\fceuxk\netglue.cpp" />
+    <ClCompile Include="..\src\drivers\win\fk_netplay.cpp" />
+    <ClInclude Include="..\src\fceuxk\netglue.h" />
+    <ClInclude Include="..\src\drivers\win\fk_netplay.h" />
+    <ClInclude Include="..\src\drivers\win\fk_netplay_res.h" />
+    <ResourceCompile Include="..\src\drivers\win\fk_netplay.rc" />
+  </ItemGroup>
   <Target Name="FceuxkCheckWolfSsl" BeforeTargets="ClCompile">
     <Error Condition="!Exists('$(FceuxkWolfSslDir)wolfssl.lib')" Text="wolfSSL for $(Platform) $(FceuxkWolfSslConfiguration) is missing ($(FceuxkWolfSslDir)wolfssl.lib). Run: git submodule update --init third_party/wolfssl, then powershell -File scripts\build-wolfssl.ps1 -Platform $(Platform) -Configuration $(FceuxkWolfSslConfiguration)" />
   </Target>

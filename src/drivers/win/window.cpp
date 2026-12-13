@@ -91,6 +91,7 @@ extern PLAYBACK playback;
 #include "Win32InputBox.h"
 #include "fceuxk_resource.h"
 #include "fk_avi.h"
+#include "fk_netplay.h"
 extern int32 fps_scale_unpaused;
 
 //extern void ToggleFullscreen();
@@ -1747,6 +1748,9 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 
 			// FCEUXK: Netplay > Send Chat, Matterbridge..., Automatic Movies and Chat...
 			if (FK_CoreWinCommand(hWnd, (WORD)wParam))
+				break;
+			// FCEUXK: Network Play..., Encryption..., Waiting Games..., Disconnect (native netplay)
+			if (FK_NetWinCommand(hWnd, (WORD)wParam))
 				break;
 
 			// A menu item from the recent files menu was clicked.
