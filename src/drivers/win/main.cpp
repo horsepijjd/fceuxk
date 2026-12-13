@@ -55,6 +55,8 @@ extern "C" { FILE __iob_func[3] = { *stdin,*stdout,*stderr }; }
 #include "archive.h"
 #include "input.h"
 #include "netplay.h"
+#include "fk_netplay.h"
+#include "../../fceuxk/netglue.h"
 #include "memwatch.h"
 #include "joystick.h"
 #include "keyboard.h"
@@ -438,9 +440,8 @@ int BlockingCheck()
 				handled = IsDialogMessage(hHeadEditor, &msg);
 
 			// Netplay (Though it's quite dummy and nearly forgotten)
-			extern HWND netwin;
-			if (!handled && netwin && IsChild(netwin, msg.hwnd))
-				handled = IsDialogMessage(netwin, &msg);
+			if (!handled)
+				handled = FK_NetWinDialogMessage(&msg); // FCEUXK: Network Play and its windows
 
 			/* //adelikat - Currently no accel keys are used in the main window.  Uncomment this block to activate them.
 			if(!handled)
@@ -954,8 +955,20 @@ doloopy:
 			if(FCEU_LuaFrameskip())
 				skippy = true;
 
-			FCEUI_Emulate(&gfx, &sound, &ssize, skippy); //emulate a single frame
-			FCEUD_Update(gfx, sound, ssize); //update displays and debug tools
+			FK_NetWinPoll(); // FCEUXK: native netplay events (lobby, game start, chat)
+			if (FK_NetInGame())
+			{
+				// FCEUXK: native netplay runs the frame; rollback re-simulation is silent.
+				if (FK_NetEmulate(&gfx, &sound, &ssize, skippy))
+					FCEUD_Update(gfx, sound, ssize);
+				else
+					FK_NetWinStalled(); // waiting for remote input: keep the window responsive
+			}
+			else
+			{
+				FCEUI_Emulate(&gfx, &sound, &ssize, skippy); //emulate a single frame
+				FCEUD_Update(gfx, sound, ssize); //update displays and debug tools
+			}
 
 			//mbg 6/30/06 - close game if we were commanded to by calls nested in FCEUI_Emulate()
 			if (closeGame)
@@ -969,7 +982,10 @@ doloopy:
 		RedrawWindow(hAppWnd,0,0,RDW_ERASE|RDW_INVALIDATE);
 	}
   else
+  {
+    FK_NetWinPoll(); // FCEUXK: a guest may receive or open the host's ROM
     UpdateRawInputAndHotkeys();
+  }
 	Sleep(50);
 	if(!exiting)
 		goto doloopy;

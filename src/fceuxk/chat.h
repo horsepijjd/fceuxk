@@ -30,6 +30,10 @@ bool FK_ChatGetRecordToMovie(void);
 // (name "[Matterbridge] user") so they can be forwarded to the guests. NULL removes it.
 typedef bool (*FK_ChatSender)(const char *name, const char *message, void *user);
 void FK_ChatSetSender(FK_ChatSender fn, void *user);
+// The transport delivers every sent line (the local player's and forwarded Matterbridge lines)
+// back through FK_ChatReceive, at the same frame on every peer (native netplay). The core then
+// does not echo or record sent lines itself. Reset by FK_ChatSetSender.
+void FK_ChatSetSenderEchoes(bool echoes);
 // A chat message from player 1-4 (0 = server or system) arrived from the network.
 // Name and message are cleaned and cut to FK_NAME_MAX / FK_CHAT_MAX bytes.
 void FK_ChatReceive(int player, const char *name, const char *message);

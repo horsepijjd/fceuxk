@@ -860,6 +860,29 @@ void FCEUMOV_RedumpRecordingMovie(void)
 		RedumpWholeMovieFile();
 }
 
+// FCEUXK: native netplay appends confirmed frames itself, because rollback re-runs frames with
+// corrected input. While enabled, FCEUMOV_AddInputState adds nothing to a recording movie.
+static bool fkExternalRecording = false;
+
+void FCEUMOV_SetExternalRecording(bool enabled)
+{
+	fkExternalRecording = enabled;
+}
+
+bool FCEUMOV_AppendExternalRecord(const uint8 pads[4])
+{
+	if (movieMode != MOVIEMODE_RECORD || !osRecordingMovie)
+		return false;
+	MovieRecord mr;
+	for (int i = 0; i < 4; i++)
+		mr.joysticks[i] = pads[i];
+	currFrameCounter = (int)currMovieData.records.size();
+	currMovieData.records.push_back(mr);
+	mr.dump(&currMovieData, osRecordingMovie, currFrameCounter);
+	currFrameCounter++;
+	return true;
+}
+
 /// Stop movie playback.
 static void StopPlayback()
 {
@@ -1304,6 +1327,13 @@ void FCEUMOV_AddInputState()
 			FCEU_DispMessage("Paused at specified movie frame",0);
 		}
 
+	} else if (movieMode == MOVIEMODE_RECORD && fkExternalRecording)
+	{
+		// FCEUXK: the frame is recorded once its input is confirmed (FCEUMOV_AppendExternalRecord).
+		_currCommand = 0;
+		extern uint8 joy[4];
+		memcpy(&cur_input_display,joy,4);
+		return;
 	} else if (movieMode == MOVIEMODE_RECORD)
 	{
 		MovieRecord mr;

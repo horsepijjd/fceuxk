@@ -107,6 +107,11 @@ bool FCEUMOV_PostLoad();
 void FCEUMOV_IncrementRerecordCount();
 // FCEUXK: rewrite the whole movie file being recorded (header changes, chat subtitles).
 void FCEUMOV_RedumpRecordingMovie(void);
+// FCEUXK: native netplay records confirmed frames itself (rollback re-runs frames). While external
+// recording is on, frames emulated during a recording add no record; the transport appends one per
+// confirmed frame (pads of players 1-4) and the frame counter follows the movie length.
+void FCEUMOV_SetExternalRecording(bool enabled);
+bool FCEUMOV_AppendExternalRecord(const uint8 pads[4]);
 
 bool FCEUMOV_FromPoweron();
 

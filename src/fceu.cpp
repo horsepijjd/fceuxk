@@ -801,7 +801,12 @@ void FCEUI_Emulate(uint8 **pXBuf, int32 **SoundBuf, int32 *SoundBufSize, int ski
 
 	JustFrameAdvanced = false;
 
-	FK_HookPoll(); // FCEUXK: chat, Matterbridge, automatic movies (runs while paused too)
+	// FCEUXK: native netplay re-simulates frames after a misprediction (rollback). Those frames
+	// produce no picture, sound, AVI/WAV data, HUD, tool updates or script callbacks.
+	const bool fkSilent = FK_HookSilentFrame();
+
+	if (!fkSilent)
+		FK_HookPoll(); // FCEUXK: chat, Matterbridge, automatic movies (runs while paused too)
 
 	FCEU_StateRecorderPollPauseState();
 
@@ -881,19 +886,23 @@ void FCEUI_Emulate(uint8 **pXBuf, int32 **SoundBuf, int32 *SoundBufSize, int ski
 		}
 	}
 
-	AutoFire();
-	UpdateAutosave();
-	FCEU_StateRecorderUpdate();
+	if (!fkSilent)
+	{
+		AutoFire();
+		UpdateAutosave();
+		FCEU_StateRecorderUpdate();
 
 #ifdef _S9XLUA_H
-	FCEU_LuaFrameBoundary();
+		FCEU_LuaFrameBoundary();
 #endif
+	}
 
 	FCEU_UpdateInput();
 	lagFlag = 1;
 
 #ifdef _S9XLUA_H
-	CallRegisteredLuaFunctions(LUACALL_BEFOREEMULATION);
+	if (!fkSilent)
+		CallRegisteredLuaFunctions(LUACALL_BEFOREEMULATION);
 #endif
 
 	if (geniestage != 1) FCEU_ApplyPeriodicCheats();
@@ -909,8 +918,23 @@ void FCEUI_Emulate(uint8 **pXBuf, int32 **SoundBuf, int32 *SoundBufSize, int ski
 	FCEUD_FlushTrace();
 
 #ifdef _S9XLUA_H
-	CallRegisteredLuaFunctions(LUACALL_AFTEREMULATION);
+	if (!fkSilent)
+		CallRegisteredLuaFunctions(LUACALL_AFTEREMULATION);
 #endif
+
+	if (fkSilent)
+	{
+		timestampbase += timestamp;
+		timestamp = 0;
+		soundtimestamp = 0;
+		*pXBuf = 0;
+		*SoundBuf = 0;
+		*SoundBufSize = 0;
+		if (lagFlag)
+			lagCounter++;
+		justLagged = lagFlag != 0;
+		return;
+	}
 
 	FCEU_PutImage();
 

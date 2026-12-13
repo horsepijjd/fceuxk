@@ -2168,4 +2168,24 @@
   <ItemGroup>
     <Image Include="..\src\drivers\win\res\bitmap21.bmp" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\fceuxk\netglue.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\drivers\win\fk_netplay.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClInclude Include="..\src\fceuxk\netglue.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\win\fk_netplay.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\win\fk_netplay_res.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ResourceCompile Include="..\src\drivers\win\fk_netplay.rc">
+      <Filter>fceuxk</Filter>
+    </ResourceCompile>
+  </ItemGroup>
 </Project>
