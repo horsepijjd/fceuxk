@@ -400,7 +400,8 @@ static bool SoundRateLocked()
 static void UpdateRateLock(HWND hwndDlg)
 {
 	const bool locked = SoundRateLocked();
-	EnableWindow(GetDlgItem(hwndDlg,COMBO_SOUND_RATE),!locked);
+	if(soundo)
+		EnableWindow(GetDlgItem(hwndDlg,COMBO_SOUND_RATE),!locked);
 	SetWindowText(hwndDlg,locked?"Sound Configuration - rate locked while recording AVI/WAV":"Sound Configuration");
 }
 
@@ -408,7 +409,6 @@ static void UpdateSD(HWND hwndDlg)
 {
 	int t;
 
-	UpdateRateLock(hwndDlg);
 	CheckDlgButton(hwndDlg,CHECK_SOUND_ENABLED,soundo?BST_CHECKED:BST_UNCHECKED);
 	// The option formerly flagged by SO_SECONDARY can no longer be disabled.
 	// CheckDlgButton(hwndDlg,123,(soundoptions&SO_SECONDARY)?BST_CHECKED:BST_UNCHECKED);
@@ -514,6 +514,7 @@ static void UpdateSD(HWND hwndDlg)
 	}
 	
 	UpdateSoundChannelQualityMode(hwndDlg);
+	UpdateRateLock(hwndDlg);
 }
 
 INT_PTR CALLBACK SoundConCallB(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)

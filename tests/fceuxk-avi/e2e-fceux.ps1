@@ -39,6 +39,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# -File passes '0055,2000' as one string.
+$AudioTags = @($AudioTags | ForEach-Object { $_ -split ',' } | Where-Object { $_ } | ForEach-Object { $_.Trim().PadLeft(4, '0') })
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 $Rom = (Resolve-Path -LiteralPath $Rom).Path
@@ -185,9 +187,16 @@ $rateLockCheck = {
 	$wparam = [IntPtr]((($CBN_SELENDOK -shl 16) -bor $IDC_SOUND_RATE))
 	[void][FkWin]::PostMessage($dlg, $WM_COMMAND, $wparam, $combo)
 	$box = Wait-Window 'Sound Configuration' $proc 5000
+	$during = [int][FkWin]::SendMessage($combo, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
 	if ($box -eq [IntPtr]::Zero) { Fail 'rate lock: no message explains the refused rate change' }
-	else { [void][FkWin]::PostMessage($box, $WM_COMMAND, [IntPtr]$IDOK, [IntPtr]::Zero) }
-	Start-Sleep -Milliseconds 500
+	else {
+		Write-Host "  message box: '$(Window-Text $box)', selection while shown $during"
+		# A message box with only OK closes on WM_CLOSE (it ignores a posted IDOK command).
+		[void][FkWin]::PostMessage($box, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
+	}
+	$sw = [Diagnostics.Stopwatch]::StartNew()
+	while ($sw.ElapsedMilliseconds -lt 3000 -and [FkWin]::FindWindow([NullString]::Value, 'Sound Configuration') -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 100 }
+	Start-Sleep -Milliseconds 300
 	$after = [int][FkWin]::SendMessage($combo, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
 	Write-Host "  rate lock: list disabled, forced selection $other refused, selection $before -> $after"
 	if ($after -ne $before) { Fail 'rate lock: the rate selection changed during recording' }
@@ -255,6 +264,7 @@ try {
 	Start-Sleep -Milliseconds 500
 	[void][FkWin]::PostMessage($main, $WM_COMMAND, [IntPtr]$MENU_SOUND, [IntPtr]::Zero)
 	$dlg = Wait-Window 'Sound Configuration' $proc 8000
+	Start-Sleep -Milliseconds 700
 	if ($dlg -eq [IntPtr]::Zero) { Fail 'rate lock: Sound Configuration did not open without recording' }
 	elseif (-not [FkWin]::IsWindowEnabled([FkWin]::GetDlgItem($dlg, $IDC_SOUND_RATE))) { Fail 'rate lock: the rate list stays disabled without recording' }
 	else { Write-Host '  without recording: rate list enabled' }
