@@ -32,7 +32,7 @@ struct Infos
 };
 
 const int kRing = 8192;
-const int kSlot = 64;
+const int kSlot = 32;            // the real n02 peer-to-peer limit (p2p_modify_play_values)
 const int kChat = 256;
 
 struct ChatMsg

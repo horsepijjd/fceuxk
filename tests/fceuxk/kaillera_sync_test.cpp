@@ -169,8 +169,10 @@ struct Server
 	uint8_t tamperBytes[FK_KSYNC_PAYLOAD];
 	bool badSize;
 	int foreignMagicPlayer;
+	uint8_t foreignMagic;
 
-	Server() : players(0), delay(3), tamperPlayer(-1), tamperTick(-1), badSize(false), foreignMagicPlayer(-1) {}
+	Server() : players(0), delay(3), tamperPlayer(-1), tamperTick(-1), badSize(false), foreignMagicPlayer(-1),
+		foreignMagic(0x91) {}
 
 	int PlayValues(Client *c, uint8_t *values, int size)
 	{
@@ -183,7 +185,7 @@ struct Server
 			if (c->player - 1 == tamperPlayer && call == tamperTick)
 				memcpy(&p[0], tamperBytes, size);
 			if (c->player - 1 == foreignMagicPlayer)
-				p[0] = 0x91;   // VirtuaNES-K style payload
+				p[0] = foreignMagic;   // default: VirtuaNES-K style payload
 			sends[c->player - 1].push_back(p);
 		}
 		if (call < delay)
@@ -466,7 +468,8 @@ static void TestGame(int n, int delay)
 			if (done)
 				break;
 		}
-		printf("%sstate transfer of %u bytes took %d ticks\n", tag.c_str(), (unsigned)state.size(), r + 1);
+		printf("%sstate transfer of %u bytes took %d ticks (%.1f ticks per KB)\n", tag.c_str(), (unsigned)state.size(), r + 1,
+			(r + 1) * 1024.0 / state.size());
 		Check(sawTransfer, tag + "emulation suppressed during the transfer");
 		Check(r < 5000, tag + "state transfer completes on every peer");
 		for (size_t i = 0; i < g.clients.size(); i++)
@@ -514,11 +517,10 @@ static void TestVeto(int n, int vetoPlayer)
 	uint8_t *t = g.server.tamperBytes;
 	memset(t, 0, FK_KSYNC_PAYLOAD);
 	t[0] = FK_KSYNC_MAGIC;
-	t[2] = 1;      // begin
-	t[3] = 5;
-	t[4] = 99;     // id
-	t[8] = 100;    // size
-	t[12] = 2;     // savestate
+	t[1] = 1 << 6;  // begin
+	t[3] = 99;     // id
+	t[7] = 100;    // size
+	t[11] = 2;     // savestate
 	g.server.tamperPlayer = 0;
 	g.server.tamperTick = (int)g.clients[0]->calls + 1;
 	for (int r = 0; r < 20 && !g.AllEnded(); r++)
@@ -557,21 +559,76 @@ static void TestErrors()
 		Check(g.AllEnded(), "a wrong payload size ends the game");
 	}
 	{
-		// Out-of-order data from player 2.
+		// Out-of-order data from player 2: its hello's first data chunk has sequence 5, not 0.
 		Game g;
 		g.Setup(2, 0, 0xF, 2);
 		uint8_t *t = g.server.tamperBytes;
 		memset(t, 0, FK_KSYNC_PAYLOAD);
 		t[0] = FK_KSYNC_MAGIC;
-		t[2] = 2;
-		t[3] = 10;
-		t[4] = 1;
-		t[8] = 200;   // wrong offset
+		t[1] = (2 << 6) | 5;
+		t[2] = 0x11;
 		g.server.tamperPlayer = 1;
 		g.server.tamperTick = 1;
 		g.RunUntilPlaying(50);
 		Check(g.AllEnded(), "out-of-order transfer data ends the game");
+		Check(g.clients[0]->sync.EndReason().find("out of order") != std::string::npos, "out-of-order reason: " + g.clients[0]->sync.EndReason());
 	}
+	{
+		// An FKK1 (64-byte FCEUXK) peer is named as an older version.
+		Game g;
+		g.Setup(2, 0, 0xF, 2);
+		g.server.foreignMagicPlayer = 1;
+		g.server.foreignMagic = FK_KSYNC_MAGIC_FKK1;
+		g.RunUntilPlaying(50);
+		Check(g.AllEnded(), "an FKK1 payload ends the game");
+		Check(g.clients[0]->sync.EndReason().find("older FCEUXK version") != std::string::npos, "FKK1 reason: " + g.clients[0]->sync.EndReason());
+	}
+	{
+		// Non-zero padding after a begin.
+		Game g;
+		g.Setup(2, 0, 0xF, 2);
+		uint8_t *t = g.server.tamperBytes;
+		memset(t, 0, FK_KSYNC_PAYLOAD);
+		t[0] = FK_KSYNC_MAGIC;
+		t[1] = 1 << 6;
+		t[3] = 1;      // id
+		t[7] = 100;    // size
+		t[11] = 1;     // hello
+		t[20] = 7;
+		g.server.tamperPlayer = 1;
+		g.server.tamperTick = 0;
+		g.RunUntilPlaying(50);
+		Check(g.AllEnded() && g.clients[0]->sync.EndReason().find("malformed") != std::string::npos,
+			"non-zero begin padding ends the game: " + g.clients[0]->sync.EndReason());
+	}
+	{
+		// Garbage after the pad of an idle tick, and a data op on a frame tick.
+		for (int kind = 0; kind < 2; kind++)
+		{
+			Game g;
+			g.Setup(2, 0, 0xF, 2);
+			Check(g.RunUntilPlaying(4000) > 0, "startup before tampering");
+			uint8_t *t = g.server.tamperBytes;
+			memset(t, 0, FK_KSYNC_PAYLOAD);
+			t[0] = FK_KSYNC_MAGIC;
+			if (kind == 0)
+			{
+				t[2] = 0x80;   // pad
+				t[31] = 1;
+			}
+			else
+				t[1] = 2 << 6;
+			g.server.tamperPlayer = 1;
+			g.server.tamperTick = (int)g.clients[1]->calls + 1;
+			for (int r = 0; r < 20 && !g.AllEnded(); r++)
+				g.Round(r);
+			Check(g.AllEnded(), kind == 0 ? "garbage in an idle payload ends the game" : "transfer data on a frame tick ends the game");
+			Check(g.clients[0]->sync.EndReason().find(kind == 0 ? "malformed" : "out of order") != std::string::npos,
+				"tamper reason: " + g.clients[0]->sync.EndReason());
+		}
+	}
+	// The payload fits the n02 peer-to-peer limit (p2p_modify_play_values: 1-32 bytes).
+	Check(FK_KSYNC_PAYLOAD == 32 && FK_KSYNC_CHUNK == 30, "payload is 32 bytes with 30-byte chunks");
 	{
 		// A player that is gone from the start: startup completes without it.
 		Game g;

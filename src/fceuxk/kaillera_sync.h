@@ -5,29 +5,43 @@
 // transfer with a per-player veto, hidden chat sentinels) follows the Snes9x++ and VirtuaNES-K
 // Kaillera code by the same author; the wire format below is FCEUXK's own.
 //
-// Wire protocol "FKK1"
+// Wire protocol "FKK2"
 // --------------------
-// kailleraModifyPlayValues() is called with FK_KSYNC_PAYLOAD (64) bytes per player. Kaillera
-// combines the n-th call of every player into the n-th result ("tick"), delivered to everyone in
-// the same order. Every peer processes every tick with the same rules, so all peers make the same
-// decisions on the same tick; nothing is acknowledged or retransmitted. A tick is an emulated
-// frame if the session was in the PLAYING mode before the tick, otherwise a sync tick (no frame).
+// kailleraModifyPlayValues() is called with FK_KSYNC_PAYLOAD (32) bytes per player: the most the
+// n02 peer-to-peer core accepts (p2p_modify_play_values: size 1-32). Kaillera combines the n-th
+// call of every player into the n-th result ("tick"), delivered to everyone in the same order.
+// Every peer processes every tick with the same rules, so all peers make the same decisions on
+// the same tick; nothing is acknowledged or retransmitted. A tick is an emulated frame if the
+// session was in the PLAYING mode before the tick, otherwise a sync tick (no frame).
 //
-// One player's 64 bytes:
-//   [0]      0xFC (FK_KSYNC_MAGIC). 0x00 = no data (player dropped). Anything else: not FCEUXK.
-//   [1]      NES pad of the sender's local player-1 controller (A B Select Start Up Down Left Right
-//            in FCEUX bit order).
-//   [2]      op: 0 none, 1 begin a blob, 2 blob data
-//   [3]      bytes used in [12..63]
-//   [4..7]   blob id (uint32 LE, the sender's transfer counter, starts at 1)
-//   [8..11]  begin: blob size (uint32 LE); data: offset of this chunk (uint32 LE)
-//   [12..63] begin: kind (1 hello, 2 savestate) and CRC-32 of the blob (uint32 LE); data: bytes
+// One player's 32 bytes:
+//   [0]      0xFD (FK_KSYNC_MAGIC). 0x00 = no data (player dropped). 0xFC = an FCEUXK build with
+//            the older 64-byte "FKK1" protocol. Anything else: not FCEUXK.
+//   [1]      control: bits 7-6 op (0 none, 1 begin a blob, 2 blob data), bits 5-0 the chunk
+//            sequence number (data: chunk index of the blob mod 64, first chunk 0; else 0).
+//   op none (frame ticks without a transfer):
+//   [2]      NES pad of the sender's local player-1 controller (A B Select Start Up Down Left Right
+//            in FCEUX bit order)
+//   [3..31]  zero
+//   op begin:
+//   [2]      pad (as above)
+//   [3..6]   blob id (uint32 LE, the sender's transfer counter, starts at 1)
+//   [7..10]  blob size (uint32 LE, 1..the limit of the kind)
+//   [11]     kind: 1 hello, 2 savestate
+//   [12..15] CRC-32 of the blob (uint32 LE)
+//   [16..31] zero
+//   op data:
+//   [2..31]  the next min(30, bytes left) bytes of the blob, zero padded. No pad: data ticks are
+//            never frames (a hello is sent during STARTUP, a savestate's chunks follow its begin,
+//            which switches every peer to TRANSFER), and a data op on a frame tick is a violation.
 // Chunks of a blob follow its begin in order, one per tick. A blob is complete when all bytes
-// arrived and the CRC matches. Any violation (unknown op, wrong id/offset, size over the limit,
-// bad CRC, a blob kind that is not allowed now) ends the game on every peer with a message.
+// arrived and the CRC matches. Any violation (unknown op, data without a begin or with a wrong
+// sequence number, non-zero padding, size over the limit, bad CRC, a blob kind that is not
+// allowed now) ends the game on every peer with a message. Throughput: 30 bytes per tick
+// (34.2 ticks per KB; FKK1 had 52 bytes in 64).
 //
 // Session
-//   STARTUP: every player sends a hello blob: "FKH1", protocol version 1, player number, flags
+//   STARTUP: every player sends a hello blob: "FKH1", protocol version 2, player number, flags
 //     (bit0 allows savestate transfers, bit1 settings present, bit2 battery present), name length,
 //     UTF-8 name (nick= from n02.ini, else the netplay nickname), the ROM's SHA-256 (zero if
 //     unknown), and for player 1 the settings blob (FK_SettingsCapture: length byte + data) and
@@ -61,12 +75,13 @@
 #include <string>
 #include <vector>
 
-#define FK_KSYNC_PAYLOAD 64            // bytes per player per kailleraModifyPlayValues call
-#define FK_KSYNC_MAGIC 0xFC
-#define FK_KSYNC_CHUNK 52              // blob bytes per tick
+#define FK_KSYNC_PAYLOAD 32            // bytes per player per kailleraModifyPlayValues call
+#define FK_KSYNC_MAGIC 0xFD            // FKK2
+#define FK_KSYNC_MAGIC_FKK1 0xFC       // the older 64-byte protocol (refused)
+#define FK_KSYNC_CHUNK 30              // blob bytes per data tick
 #define FK_KSYNC_MAX_SLOTS 8           // Kaillera returns up to 8 players
 #define FK_KSYNC_BUFFER (FK_KSYNC_PAYLOAD * FK_KSYNC_MAX_SLOTS)
-#define FK_KSYNC_VERSION 1
+#define FK_KSYNC_VERSION 2
 #define FK_KSYNC_HELLO_LIMIT (2u * 1024u * 1024u)
 
 // What the protocol needs from the Kaillera client. Both functions run on the emulation thread.
@@ -163,6 +178,7 @@ private:
 		uint8_t kind;
 		std::vector<uint8_t> bytes;
 		size_t offset;
+		uint32_t chunks;                  // data chunks sent
 		bool begun;
 	};
 	struct Incoming
@@ -172,8 +188,9 @@ private:
 		uint8_t kind;
 		uint32_t total;
 		uint32_t crc;
+		uint32_t chunks;              // data chunks received
 		std::vector<uint8_t> bytes;
-		Incoming() : active(false), id(0), kind(0), total(0), crc(0) {}
+		Incoming() : active(false), id(0), kind(0), total(0), crc(0), chunks(0) {}
 	};
 	struct Hello
 	{
@@ -189,7 +206,7 @@ private:
 	};
 
 	void BuildSend(uint8_t *out, uint8_t pad);
-	bool ProcessSlot(int index, const uint8_t *slot);
+	bool ProcessSlot(int index, const uint8_t *slot, bool frame);
 	bool BlobComplete(int index, uint8_t kind, std::vector<uint8_t> &bytes);
 	bool ParseHello(int index, const std::vector<uint8_t> &bytes);
 	void FinishStartup();
