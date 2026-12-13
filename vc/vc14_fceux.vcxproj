@@ -382,6 +382,42 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
 xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
+  <!-- FCEUXK native netplay (src/fceuxk/net), linked with the bundled wolfSSL (third_party/wolfssl).
+       Build the library first: scripts\build-wolfssl.ps1 -Platform Win32|x64 -Configuration Release|Debug -->
+  <PropertyGroup>
+    <FceuxkWolfSslConfiguration>Release</FceuxkWolfSslConfiguration>
+    <FceuxkWolfSslConfiguration Condition="'$(Configuration)'=='Debug'">Debug</FceuxkWolfSslConfiguration>
+    <FceuxkWolfSslDir>$(MSBuildThisFileDirectory)..\build\wolfssl\$(Platform)\$(FceuxkWolfSslConfiguration)\</FceuxkWolfSslDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <Link>
+      <AdditionalDependencies>$(FceuxkWolfSslDir)wolfssl.lib;crypt32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\fceuxk\net\api.cpp" />
+    <ClCompile Include="..\src\fceuxk\net\directory.cpp" />
+    <ClCompile Include="..\src\fceuxk\net\netutil.cpp" />
+    <ClCompile Include="..\src\fceuxk\net\rollback.cpp" />
+    <ClCompile Include="..\src\fceuxk\net\session.cpp" />
+    <ClCompile Include="..\src\fceuxk\net\socket.cpp" />
+    <ClCompile Include="..\src\fceuxk\net\udp.cpp" />
+    <ClCompile Include="..\src\fceuxk\net\tls.cpp">
+      <PreprocessorDefinitions>FCEUXK_HAVE_WOLFSSL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(FceuxkWolfSslDir)include;..\third_party\wolfssl;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClInclude Include="..\src\fceuxk\net\directory.h" />
+    <ClInclude Include="..\src\fceuxk\net\net.h" />
+    <ClInclude Include="..\src\fceuxk\net\netutil.h" />
+    <ClInclude Include="..\src\fceuxk\net\protocol.h" />
+    <ClInclude Include="..\src\fceuxk\net\rollback.h" />
+    <ClInclude Include="..\src\fceuxk\net\socket.h" />
+    <ClInclude Include="..\src\fceuxk\net\tls.h" />
+    <ClInclude Include="..\src\fceuxk\net\udp.h" />
+  </ItemGroup>
+  <Target Name="FceuxkCheckWolfSsl" BeforeTargets="ClCompile">
+    <Error Condition="!Exists('$(FceuxkWolfSslDir)wolfssl.lib')" Text="wolfSSL for $(Platform) $(FceuxkWolfSslConfiguration) is missing ($(FceuxkWolfSslDir)wolfssl.lib). Run: git submodule update --init third_party/wolfssl, then powershell -File scripts\build-wolfssl.ps1 -Platform $(Platform) -Configuration $(FceuxkWolfSslConfiguration)" />
+  </Target>
   <ItemGroup>
     <ClCompile Include="..\src\boards\01-222.cpp">
       <PreprocessToFile Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">false</PreprocessToFile>

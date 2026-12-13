@@ -4,6 +4,56 @@
     <Filter Include="fceuxk">
       <UniqueIdentifier>{6f4b7c2a-3d1e-4f8a-9b6c-0a1e2d3f4b5c}</UniqueIdentifier>
     </Filter>
+    <ClCompile Include="..\src\fceuxk\net\api.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\net\directory.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\net\netutil.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\net\rollback.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\net\session.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\net\socket.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\net\tls.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\net\udp.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClInclude Include="..\src\fceuxk\net\directory.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\net\net.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\net\netutil.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\net\protocol.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\net\rollback.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\net\socket.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\net\tls.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\net\udp.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
     <Filter Include="boards">
       <UniqueIdentifier>{9df8a9c0-b1c6-4cfc-b494-a032de5610dd}</UniqueIdentifier>
     </Filter>
@@ -12,9 +62,6 @@
     </Filter>
     <Filter Include="drivers\common">
       <UniqueIdentifier>{4251322f-2a2d-4b6a-9bce-042361a39b04}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="fceuxk">
-      <UniqueIdentifier>{6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b}</UniqueIdentifier>
     </Filter>
     <Filter Include="drivers\win">
       <UniqueIdentifier>{aa276048-3e0e-42b0-8562-278c052715a8}</UniqueIdentifier>
