@@ -40,6 +40,12 @@ enum FkQtNetplayItem
 	FKQT_NETPLAY_ITEM_COUNT
 };
 QAction *FkQtNetplayAction(FkQtNetplayItem item);
+// Netplay > Disconnect: ends the running Kaillera game (FkKaillera.h). Native netplay adds its
+// own session to both functions when it is integrated. GUI thread.
+void FkQtNetplayDisconnect(void);
+// Enables Netplay > Disconnect while an online game runs (called when the menu opens and when a
+// game starts or ends).
+void FkQtNetplayUpdateActions(void);
 
 // True while the chat prompt takes the keyboard (hotkeys and game keys are suppressed).
 bool FkQtChatPromptActive(void);

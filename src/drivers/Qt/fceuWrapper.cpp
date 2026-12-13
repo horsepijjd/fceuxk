@@ -55,6 +55,7 @@
 #include "Qt/NetPlay.h"
 #endif
 #include "Qt/FkCore.h"
+#include "Qt/FkKaillera.h"
 #include "Qt/AviRecord.h"
 #include "Qt/HexEditor.h"
 #include "Qt/CheatsConf.h"
@@ -1780,6 +1781,17 @@ int  fceuWrapperUpdate( void )
 
 	FCEUI_SetNetPlayPause(netPlayPaused);
 
+	// FCEUXK: while a Kaillera game runs, FkKaillera.cpp drives this loop. Synchronization ticks
+	// (startup, savestate transfers) run there without a frame; frames continue below and their
+	// input exchanger makes one Kaillera tick per frame.
+	const int fkKaillera = FkQtKailleraEmuStep();
+	if (fkKaillera == FKQT_KAILLERA_TICK)
+	{
+		fceuWrapperUnLock();
+		FkQtKailleraAfterTick();
+		return 0;
+	}
+
 #ifdef __FCEU_TEST_SERVER_ENABLE__
 	const bool testMode = testModeEnabled.load();
 	const bool testFramePending = testFramesRequested.load() > testFramesCompleted.load();
@@ -1813,6 +1825,10 @@ int  fceuWrapperUpdate( void )
 		const unsigned int cycleCountBefore = emulatorCycleCount;
 #endif
 		DoFun(frameskip, periodic_saves);
+		if (fkKaillera == FKQT_KAILLERA_FRAME)
+		{
+			FkQtKailleraAfterFrame();
+		}
 #ifdef __FCEU_TEST_SERVER_ENABLE__
 		// DoFun increments emulatorCycleCount only when it emulates a frame.
 		if (testMode && emulatorCycleCount != cycleCountBefore)

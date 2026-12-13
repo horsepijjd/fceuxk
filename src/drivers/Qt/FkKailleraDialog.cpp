@@ -9,6 +9,7 @@
 #ifdef FCEUXK_NATIVE_KAILLERA
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QHBoxLayout>
@@ -29,6 +30,7 @@
 #include <QVBoxLayout>
 
 #include "Qt/FkKailleraDialog.h"
+#include "Qt/FkKaillera.h"
 #include "Qt/FkDialogs.h"
 #include "Qt/FkCore.h"
 #include "Qt/fceuWrapper.h"
@@ -200,12 +202,20 @@ int PlaceholderGame(char *game, int player, int players)
 	return 0;
 }
 
+// Kaillera lobby conventions (also in the Win32 n02 game list): rooms for chatting only.
+const char *const kChatRooms[] = {"*Chat (not game)", "*Away (leave messages)"};
+
 void ApplyInfos(void)
 {
 	std::string list;
 	for (size_t i = 0; i < gameTitles.size(); i++)
 	{
 		list += gameTitles[i];
+		list += '\0';
+	}
+	for (const char *room : kChatRooms)
+	{
+		list += room;
 		list += '\0';
 	}
 	list += '\0';
@@ -364,15 +374,25 @@ public:
 		nick = new QLineEdit;
 		nick->setMaxLength(31);
 		nick->setMaximumWidth(200);
-		{
-			FCEU_WRAPPER_SCOPED_LOCK();
-			nick->setText(Q(FK_KailleraNickname(U(QCoreApplication::applicationDirPath()), FK_RomCatalogGetFolder())));
-		}
+		nick->setText(Q(FkQtKailleraNickname()));
 		if (nick->text().isEmpty())
 			nick->setText(QStringLiteral("Player"));
-		nick->setToolTip(tr("From nick= in n02.ini (beside the program, then the ROM folder), else the netplay nickname."));
+		nick->setToolTip(tr("Saved when you connect. The first time: nick= from n02.ini (beside the program, then the ROM folder), "
+			"else the netplay nickname. Used in the movie authors."));
 		profile->addWidget(new QLabel(tr("Nickname")));
 		profile->addWidget(nick);
+		QCheckBox *stateBox = new QCheckBox(tr("Allow savestate transfers"));
+		stateBox->setChecked(FkQtKailleraStateTransfer());
+		stateBox->setToolTip(tr("Player 1 may load a savestate during the game; it is sent to everyone. "
+			"Transfers happen only if every player allows them."));
+		connect(stateBox, &QCheckBox::toggled, this, [](bool on) { FkQtKailleraSetStateTransfer(on); });
+		profile->addWidget(stateBox);
+		QCheckBox *batteryBox = new QCheckBox(tr("Send my battery save"));
+		batteryBox->setChecked(FkQtKailleraSendBattery());
+		batteryBox->setToolTip(tr("As player 1, send your battery save (.sav) at the start. "
+			"Other players keep it in memory only."));
+		connect(batteryBox, &QCheckBox::toggled, this, [](bool on) { FkQtKailleraSetSendBattery(on); });
+		profile->addWidget(batteryBox);
 		profile->addStretch();
 		gamesLabel = new QLabel;
 		profile->addWidget(gamesLabel);
@@ -425,6 +445,11 @@ public:
 			box->clear();
 			for (size_t i = 0; i < gameTitles.size(); i++)
 				box->addItem(Q(gameTitles[i]));
+			if (box == newGameBox)
+			{
+				for (const char *room : kChatRooms)
+					box->addItem(QString::fromLatin1(room));
+			}
 			const int index = box->findText(current);
 			if (index >= 0)
 				box->setCurrentIndex(index);
@@ -446,7 +471,12 @@ private:
 	FK_KNView last;
 	QTimer timer;
 
-	std::string nickname(void) const { return U(nick->text().trimmed()); }
+	std::string nickname(void) const
+	{
+		const std::string n = U(nick->text().trimmed());
+		FkQtKailleraSetNickname(n);   // the name used for the next game (movie authors)
+		return n;
+	}
 	void error(const QString &message) { QMessageBox::warning(this, tr("Kaillera"), message); }
 
 	QVBoxLayout *page(QTabWidget *owner, const QString &name)
@@ -783,16 +813,21 @@ void FkQtKailleraRefreshGameList(void)
 		dialogInstance->refreshGames();
 	std::thread([] {
 		FK_RomCatalogScan();
-		const std::vector<FK_RomEntry> entries = FK_RomCatalogList();
-		std::set<std::string> seen;
-		std::vector<std::string> titles;
-		for (size_t i = 0; i < entries.size(); i++)
-		{
-			const std::string t = entries[i].title.substr(0, 127);
-			if (!t.empty() && seen.insert(t).second)
-				titles.push_back(t);
-		}
-		QMetaObject::invokeMethod(qApp, [titles] {
+		QMetaObject::invokeMethod(qApp, [] {
+			{
+				// The loaded game is listed even if it is outside the ROM folder (as on Win32).
+				FCEU_WRAPPER_SCOPED_LOCK();
+				FK_RomCatalogAddLoaded();
+			}
+			const std::vector<FK_RomEntry> entries = FK_RomCatalogList();
+			std::set<std::string> seen;
+			std::vector<std::string> titles;
+			for (size_t i = 0; i < entries.size(); i++)
+			{
+				const std::string t = entries[i].title.substr(0, 127);
+				if (!t.empty() && seen.insert(t).second)
+					titles.push_back(t);
+			}
 			gameTitles = titles;
 			scanning = false;
 			if (clientStarted)

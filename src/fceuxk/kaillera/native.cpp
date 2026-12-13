@@ -28,7 +28,7 @@ typedef std::chrono::steady_clock Clock;
 
 const size_t kMaxChatLines = 200;
 const int kMaxPlayers = 8;
-const int kMaxValueSize = 32;
+const int kMaxValueSize = 64;   // the FCEUXK sync protocol sends 64 bytes per frame
 
 enum EventType { EV_GAME, EV_CHAT, EV_DROP };
 struct Event
