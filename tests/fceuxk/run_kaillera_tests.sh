@@ -29,7 +29,9 @@ run_pair() {
 	timeout 60 "$OUT/test_kaillera_p2p" "$guest" 127.0.0.1 "$PORT" >"$OUT/$guest.log" 2>&1
 	local gc=$?
 	if [ "$guest" = joinbad ]; then kill $hp 2>/dev/null; wait $hp 2>/dev/null; hc=0
-		if grep -q "peers connected" "$OUT/host.log"; then echo "FAIL: host saw the refused peer join"; hc=1; fi
+		# n02 v0.18 peer-to-peer sends the game after the login, so the host sees the peer join and
+		# leave again; it must never start a game with it.
+		if grep -q "PASS: gameCallback called" "$OUT/host.log"; then echo "FAIL: host started a game with the refused peer"; hc=1; fi
 	else timeout 60 tail --pid=$hp -f /dev/null; wait $hp; hc=$?; fi
 	cat "$OUT/host.log" "$OUT/$guest.log"
 	echo "host exit $hc, $guest exit $gc"

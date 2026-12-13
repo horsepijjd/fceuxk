@@ -52,6 +52,7 @@ struct Shared
 	volatile LONG endTick[4];
 	volatile LONG chatCount;
 	ChatMsg chat[kChat];
+	char nicks[4][32];           // each player's nick (n02.ini nick=, like n02)
 	unsigned char ring[kRing][4][kSlot];
 };
 
@@ -95,6 +96,8 @@ std::string Env(const char *name)
 
 std::string Nick(int index)
 {
+	if (shared && index >= 0 && index < 4 && shared->nicks[index][0])
+		return std::string(shared->nicks[index], strnlen(shared->nicks[index], sizeof(shared->nicks[index])));
 	char buf[32];
 	snprintf(buf, sizeof(buf), "fixture-p%d", index + 1);
 	return buf;
@@ -240,6 +243,21 @@ extern "C" __declspec(dllexport) int WINAPI kailleraSelectServerDialog(HWND pare
 		shared = mapping ? (Shared *)MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)) : NULL;
 		if (!shared)
 			me = -1;
+	}
+	if (me >= 0)
+	{
+		// The nick a real n02 would use: [kaillera] nick= of the n02.ini beside the DLL.
+		char path[MAX_PATH], nick[32] = {0};
+		DWORD n = GetModuleFileNameA(module, path, MAX_PATH);
+		while (n > 0 && path[n - 1] != '\\')
+			n--;
+		if (n > 0 && n + 8 < MAX_PATH)
+		{
+			strcpy(path + n, "n02.ini");
+			GetPrivateProfileStringA("kaillera", "nick", "", nick, sizeof(nick), path);
+		}
+		memcpy(shared->nicks[me], nick, sizeof(nick));
+		Log("nick: %s", nick);
 	}
 	calls = 0;
 	gameSize = 0;
