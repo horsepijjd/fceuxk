@@ -93,6 +93,8 @@ private:
 		std::uint32_t segment_packets = 0;
 		std::uint32_t sample_size = 0;
 		std::uint32_t indexes = 0;
+		std::uint32_t suggested = 0; // dwSuggestedBufferSize written in the header
+		std::uint32_t largest = 0;   // largest packet, patched into dwSuggestedBufferSize
 		Offset length = 0;
 		Offset index_count = 0;
 		Offset index_entries = 0;

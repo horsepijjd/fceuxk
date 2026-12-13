@@ -50,7 +50,7 @@ std::FILE *default_open(const char *path, const char *mode)
 FkAviRecorder::FkAviRecorder()
 	: compressorSelected(false), compressingVideo(false), failed(false), audioRate(0), frameRate(0),
 	  frameScale(0), part(0), codecDelay(0), delayFrames(0), leadSilence(0), heldFrames(0),
-	  silenceRemainder(0), resampleRate(0), resamplePos(0), resampleLast(0)
+	  silenceRemainder(0), rejectedSamples(0), declaredDelay(0), measuredDelay(0), recordedTag(0)
 {
 	std::memset(&bitmap, 0, sizeof(bitmap));
 	std::memset(&compressor, 0, sizeof(compressor));
@@ -91,9 +91,11 @@ FkAviRecorder::BeginResult FkAviRecorder::begin(const char *path, int width, int
 	frameScale = scale / divisor;
 	audioRate = sampleRate;
 	codecDelay = delayFrames = leadSilence = heldFrames = 0;
+	declaredDelay = measuredDelay = 0;
+	recordedTag = 0;
 	silenceRemainder = 0;
 	pendingAudio.clear();
-	resampleRate = 0;
+	rejectedSamples = 0;
 
 	std::memset(&bitmap, 0, sizeof(bitmap));
 	BITMAPINFOHEADER &header = bitmap.bmiHeader;
@@ -196,11 +198,36 @@ FkAviRecorder::BeginResult FkAviRecorder::begin(const char *path, int width, int
 			return BEGIN_FAILED;
 		}
 
+		// Codec delay compensation.
+		//
+		// Delay value D (samples at the recording rate R, which is also the codec's
+		// rate: audio is never resampled): VirtualDub's source, the nCodecDelay field
+		// of MPEGLAYER3WAVEFORMAT (VirtualDub2 src/VirtualDub/source/Dub.cpp,
+		// Dubber::InitAudioConversionChain(), commit 942a73a). VirtualDub reads no
+		// delay from any other ACM format. When the format declares none (every ACM
+		// format except MP3, and the Fraunhofer MP3 encoders here write 0), D is the
+		// delay measured by encoding a noise marker and decoding it through ACM
+		// (AviAcmEncoder::delay_samples()).
+		//
+		// VirtualDub itself writes dwStart = 0 and drops the first D input samples
+		// in AVI output; FCEUXK keeps every sample and moves the video instead, in
+		// whole frames of the video clock F = frameRate / frameScale:
+		//   N = ceil(D * F / R)            frames (delayFrames)
+		//   S = N * R / F - D              samples of silence before the first
+		//                                  sample (leadSilence, floor)
+		// Decoded sample 0 then plays at (S + D) / R = N / F seconds, which is
+		// when video frame 0 is shown: with "Use dwStart" the video stream's
+		// dwStart = N (in video frames, dwScale/dwRate = 1/F); without it the
+		// first picture is stored N extra times and dwStart stays 0. The audio
+		// stream's dwStart is always 0. The residual error is below 1 / R
+		// (the floor in S). Each classic AVI part restarts the codec and gets the
+		// same N and S.
+		declaredDelay = encoder->declared_delay_samples();
+		measuredDelay = encoder->measured_delay_samples();
+		recordedTag = encoder->tag();
 		codecDelay = options.codecDelayOverride >= 0 ? unsigned(options.codecDelayOverride) : encoder->delay_samples();
 		if (codecDelay)
 		{
-			// Start the decoded audio on a whole video frame: cover the delay with
-			// delayFrames frames and pad the audio by the rounding difference.
 			const std::uint64_t clock = std::uint64_t(audioRate) * frameScale;
 			delayFrames = unsigned((std::uint64_t(codecDelay) * frameRate + clock - 1) / clock);
 			leadSilence = unsigned(std::uint64_t(delayFrames) * clock / frameRate - codecDelay);
@@ -309,7 +336,8 @@ bool FkAviRecorder::addVideo(const void *dib)
 	if (!settings.opendml)
 	{
 		const std::uint64_t next = std::uint64_t(video.suggested_size + 9) * (heldFrames + 1) +
-		                           std::max<std::size_t>(pendingAudio.size(), frameSamples) * 2 + 4096;
+		                           std::max<std::size_t>(pendingAudio.size(), frameSamples) * 2 + 4096 +
+		                           (encoder ? encoder->flush_bound() : 0);
 		if (writer.legacy_split_due(std::uint32_t(std::min<std::uint64_t>(next, 0x7fffffff))) && !nextPart())
 		{
 			failed = true;
@@ -340,46 +368,24 @@ bool FkAviRecorder::addVideo(const void *dib)
 	return true;
 }
 
-void FkAviRecorder::appendResampled(const std::int16_t *samples, unsigned count, unsigned sourceRate)
-{
-	if (sourceRate != resampleRate)
-	{
-		resampleRate = sourceRate;
-		resampleLast = samples[0];
-		resamplePos = std::uint64_t(1) << 32;
-	}
-	const std::uint64_t step = (std::uint64_t(sourceRate) << 32) / audioRate;
-	for (;;)
-	{
-		const std::uint64_t index = resamplePos >> 32;
-		if (index >= count)
-			break;
-		const int first = index ? samples[index - 1] : resampleLast;
-		const int second = samples[index];
-		const std::int64_t fraction = std::int64_t(resamplePos & 0xffffffffu);
-		pendingAudio.push_back(std::int16_t(first + ((second - first) * fraction >> 32)));
-		resamplePos += step;
-	}
-	resamplePos -= std::uint64_t(count) << 32;
-	resampleLast = samples[count - 1];
-}
-
 bool FkAviRecorder::addAudio(const std::int16_t *samples, unsigned count, unsigned sourceRate)
 {
 	if (!writer.is_open() || failed)
 		return false;
 	if (!encoder || !count || !samples)
 		return true;
+	// The sound rate is locked while recording (FCEUI_Sound refuses changes), and
+	// audio is never resampled: samples at another rate are dropped and the
+	// frame is covered with silence by addVideo().
+	if (sourceRate && sourceRate != audioRate)
+	{
+		rejectedSamples += count;
+		return false;
+	}
 	// Bound the buffer if video stops arriving (about 10 seconds).
 	if (pendingAudio.size() > std::size_t(audioRate) * 10)
 		return true;
-	if (!sourceRate || sourceRate == audioRate)
-	{
-		resampleRate = 0;
-		pendingAudio.insert(pendingAudio.end(), samples, samples + count);
-	}
-	else
-		appendResampled(samples, count, sourceRate);
+	pendingAudio.insert(pendingAudio.end(), samples, samples + count);
 	return true;
 }
 

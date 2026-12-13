@@ -7,11 +7,19 @@
   src/drivers/win plus the synthetic test driver) and fk_avi_check.exe
   (the structure checker for real recordings) with the VS2019 compiler,
   then runs the tests. The opendml and split tests write about 4.6 GB and
-  2.3 GB; outputs are deleted after each test.
+  2.3 GB; outputs are deleted after each test. Also builds fk_acm_list.exe,
+  the ACM codec inventory (every driver, format tag and format, and what each
+  encodes from mono 16-bit PCM at the FCEUX sound rates).
+
+  The acm/acmall tests use every encoder the ACM selector offers. Codecs that
+  are not installed system-wide (AC-3: build it with build-ac3acm.ps1) are
+  loaded into the test process with FK_AVI_ACM_DRIVERS=path1.acm;path2.acm.
+  FK_AVI_ACM_FILTER=text limits acm/acmall to cases whose label contains it.
 
 .EXAMPLE
   .\run-tests.ps1                      # all tests, x64
   .\run-tests.ps1 -Arch x86 -Tests dwstart,rates,acm
+  $env:FK_AVI_ACM_DRIVERS = 'C:\work\ac3acm\x64\AC3ACM.acm'; .\run-tests.ps1 -Tests acm,acmall
 #>
 param(
 	[ValidateSet('x64', 'x86')] [string] $Arch = 'x64',
@@ -38,10 +46,13 @@ $flags = '/nologo /EHsc /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS'
 $test = Join-Path $build 'fk_avi_test.exe'
 $check = Join-Path $build 'fk_avi_check.exe'
 $checkSource = '"' + (Join-Path $here 'fk_avi_check.cpp') + '"'
+$list = Join-Path $build 'fk_acm_list.exe'
+$listSource = '"' + (Join-Path $here 'fk_acm_list.cpp') + '"'
 
 $cmd = "@echo off`r`ncall `"$VcVars`" $Arch >nul 2>&1`r`ncd /d `"$build`" || exit /b 1`r`n" +
 	"cl $flags /Fe`"$test`" $($sources -join ' ') 2>&1 || exit /b 1`r`n" +
-	"cl $flags /Fe`"$check`" $checkSource 2>&1 || exit /b 1`r`n"
+	"cl $flags /Fe`"$check`" $checkSource 2>&1 || exit /b 1`r`n" +
+	"cl $flags /Fe`"$list`" $listSource 2>&1 || exit /b 1`r`n"
 $script = Join-Path $build 'build.cmd'
 [System.IO.File]::WriteAllText($script, $cmd)
 # Windows PowerShell 5.1 turns native stderr into errors under 'Stop'.

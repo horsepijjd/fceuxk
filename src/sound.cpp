@@ -26,6 +26,7 @@
 #include "filter.h"
 #include "state.h"
 #include "wave.h"
+#include "driver.h"
 #include "debug.h"
 
 #include <cstdlib>
@@ -1272,10 +1273,28 @@ void SetSoundVariables(void)
   soundtsinc=(uint32)((uint64)(PAL?(long double)PAL_CPU*65536:(long double)NTSC_CPU*65536)/(FSettings.SndRate * 16));
 }
 
-void FCEUI_Sound(int Rate)
+// FCEUXK: AVI and WAV recordings keep the sound rate they started with (the
+// recorders never resample). Turning sound off (rate 0) and back on at the same
+// rate is allowed.
+static int lastSoundRate = 0;
+
+bool FCEUI_SoundRateChangeAllowed(int Rate)
 {
+	return !Rate || !lastSoundRate || Rate == lastSoundRate || !(FCEUI_AviIsRecording() || FCEUI_WaveRecordRunning());
+}
+
+bool FCEUI_Sound(int Rate)
+{
+	if(!FCEUI_SoundRateChangeAllowed(Rate))
+	{
+		FCEU_DispMessage("The sound rate cannot change while recording AVI or WAV.",0);
+		return false;
+	}
 	FSettings.SndRate=Rate;
+	if(Rate)
+		lastSoundRate=Rate;
 	SetSoundVariables();
+	return true;
 }
 
 void FCEUI_SetLowPass(int q)

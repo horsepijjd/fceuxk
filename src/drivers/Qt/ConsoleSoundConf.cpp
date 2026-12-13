@@ -20,6 +20,7 @@
 // ConsoleSoundConf.cpp
 //
 #include <QCloseEvent>
+#include <QMessageBox>
 
 #include "../../fceu.h"
 #include "../../driver.h"
@@ -32,6 +33,15 @@
 #include "Qt/nes_shm.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleUtilities.h"
+#include "Qt/AviRecord.h"
+#include "../../wave.h"
+
+// FCEUXK: AVI and WAV recordings never resample, so the sound rate is locked
+// while one runs (FCEUI_Sound refuses the change as well).
+static bool soundRateLocked(void)
+{
+	return aviRecordRunning() || FCEUI_WaveRecordRunning();
+}
 
 //----------------------------------------------------
 ConsoleSndConfDialog_t::ConsoleSndConfDialog_t(QWidget *parent)
@@ -418,6 +428,14 @@ void ConsoleSndConfDialog_t::periodicUpdate(void)
 	{
 		muteChkbox->setChecked( FCEUD_SoundIsMuted() );
 	}
+
+	const bool locked = soundRateLocked();
+	if ( rateSelect->isEnabled() == locked )
+	{
+		rateSelect->setEnabled( !locked );
+		rateSelect->setToolTip( locked ? tr("The sample rate is locked while an AVI or WAV recording is running.") :
+		                        tr("Select the audio output sample rate in samples per second.") );
+	}
 }
 //----------------------------------------------------
 void ConsoleSndConfDialog_t::setSliderEnables(void)
@@ -765,6 +783,17 @@ void ConsoleSndConfDialog_t::soundRateChanged(int index)
 {
 	//printf("Sound Rate: %i : %i \n", index, rateSelect->itemData(index).toInt() );
 
+	int current = 0;
+	g_config->getOption("SDL.Sound.Rate", &current);
+	if ( soundRateLocked() && rateSelect->itemData(index).toInt() != current )
+	{
+		rateSelect->blockSignals(true);
+		setComboBoxFromProperty(rateSelect, "SDL.Sound.Rate");
+		rateSelect->blockSignals(false);
+		rateSelect->setEnabled(false);
+		QMessageBox::information( this, tr("Sound Configuration"), tr("The sample rate cannot change while an AVI or WAV recording is running.") );
+		return;
+	}
 	g_config->setOption("SDL.Sound.Rate", rateSelect->itemData(index).toInt());
 	// reset sound subsystem for changes to take effect
 	if (FCEU_WRAPPER_TRYLOCK(1000))
