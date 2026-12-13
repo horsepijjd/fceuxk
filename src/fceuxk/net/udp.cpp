@@ -3,6 +3,7 @@
 // Design ported from VirtuaNES-K's KUdp.cpp by the same author.
 
 #include "udp.h"
+#include "directory.h"
 
 #include <string.h>
 #include <atomic>
@@ -190,9 +191,9 @@ void UdpEndpoint::SendControl(const UdpConnection& c, uint8_t type, uint32_t seq
 }
 
 void UdpEndpoint::Receive(const uint8_t* packet, size_t size, const sock::Address& from, uint64_t now) {
-	if (hosting_ && size == 41 && !memcmp(packet, "VNPROBE\t", 8)) {
+	if (hosting_ && size == dir::kUdpProbeSize && !memcmp(packet, dir::kProbeWord, 8) && packet[8] == '\t') {
 		std::lock_guard<std::mutex> lock(probeLock_);
-		if (!probeProof_.empty() && probeRequest_.size() == 41 && !memcmp(packet, probeRequest_.data(), 41))
+		if (!probeProof_.empty() && probeRequest_.size() == size && !memcmp(packet, probeRequest_.data(), size))
 			sock::SendTo(socket_, probeProof_.data(), probeProof_.size(), from);
 		return;
 	}

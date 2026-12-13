@@ -568,13 +568,13 @@ void Session::Impl::Sniff(Peer& peer, uint64_t now) {
 	Link& link = *peer.control.link;
 	uint8_t bytes[kPreambleSize + kTokenSize];
 	const size_t have = link.Peek(bytes, sizeof(bytes));
-	if (have >= 8 && !memcmp(bytes, "VNPROBE\n", 8)) {
+	if (have >= dir::kTcpProbeSize && !memcmp(bytes, dir::kProbeWord, 8) && bytes[8] == '\n') {
 		const std::string proof = listing.TcpProof();
 		// ZBattle II connects for the port check right after it sent VERIFY, so the probe can
 		// arrive before the listing thread has read VERIFY (over TLS it often does). Wait for
 		// the proof while the listing is being published.
 		if (proof.empty() && listing.Running() && listing.Status() == "Listing..." && util::Elapsed(now, peer.since) < 5000) return;
-		link.Read(bytes, 8);
+		link.Read(bytes, dir::kTcpProbeSize);
 		if (!proof.empty()) link.Write(proof.data(), proof.size());
 		ClosePeer(peer, now);
 		return;
@@ -586,7 +586,7 @@ void Session::Impl::Sniff(Peer& peer, uint64_t now) {
 		ClosePeer(peer, now);
 		return;
 	}
-	if (have >= 1 && have < 8 && memcmp(bytes, kMagic, have) && memcmp(bytes, "VNPROBE\n", have)) {
+	if (have >= 1 && have < 8 && memcmp(bytes, kMagic, have) && memcmp(bytes, dir::kProbeWord, have)) {
 		ClosePeer(peer, now);
 		return;
 	}

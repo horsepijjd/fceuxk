@@ -33,7 +33,7 @@ public:
 	std::unique_ptr<Link> Accept();
 	void Pump(uint64_t now);
 	void AddToPoll(sock::PollSet& poll);
-	// ZBattle II port check: answer request (41 bytes) with proof. Empty strings stop answering.
+	// ZBattle II port check: answer request ("FKPROBE1\t<cookie>\n", 42 bytes) with proof. Empty strings stop answering.
 	void SetProbeAnswer(const std::string& request, const std::string& proof);
 	uint16_t LocalPort() const;
 

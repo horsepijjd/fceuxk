@@ -2,10 +2,10 @@
 """Minimal plain-TCP ZBattle II waiting-game directory for the FCEUXK UI tests.
 
 Usage: fake_zbattle.py PORT [LOGFILE]
-Implements the plain (non-TLS) part of the VirtuaNES waiting-game protocol that
-src/fceuxk/net/directory.cpp speaks: HOST4/HOSTUDP (VERIFY, the VNPROBE/VNPROOF check of the
-host's TCP game port, OK, then PING/COUNT) and LISTUDP/LIST3/LIST2. UDP games are listed without
-the port check. Runs until killed.
+Implements the plain (non-TLS) part of the FCEUXK waiting-game protocol of ZBattle II 0.2.0
+(src/fceuxk.rs) that src/fceuxk/net/directory.cpp speaks: FKHOST1 (VERIFY, the FKPROBE1/FKPROOF1
+check of the host's TCP game port, OK, then PING/COUNT) and FKLIST1. UDP games are listed without
+the port check. VirtuaNES-K verbs get ERR. Runs until killed.
 """
 import binascii
 import os
@@ -13,7 +13,7 @@ import socket
 import sys
 import threading
 
-games = {}   # id -> dict(address, players, max, title, nick, transport)
+games = {}   # id -> GAME row fields after the address: players, limit, transport, ...
 lock = threading.Lock()
 log_file = None
 
@@ -38,13 +38,13 @@ def read_line(conn, buf):
 def probe(ip, port, proof):
     try:
         s = socket.create_connection((ip, port), timeout=5)
-        s.sendall(b"VNPROBE\n")
+        s.sendall(b"FKPROBE1\n")
         buf = [b""]
         s.settimeout(5)
         line = read_line(s, buf)
         s.close()
         log("probe %s:%d -> %r" % (ip, port, line))
-        return line == "VNPROOF\t" + proof
+        return line == "FKPROOF1\t" + proof
     except OSError as e:
         log("probe failed: %s" % e)
         return False
@@ -59,10 +59,11 @@ def handle(conn, addr):
             return
         f = line.split("\t")
         log("%s: %s" % (addr[0], line))
-        if f[0] in ("HOST4", "HOSTUDP") and len(f) == 5:
-            port, maxp = int(f[1]), int(f[2])
+        # FKHOST1 port limit transport encryption force fingerprint version title nick
+        if f[0] == "FKHOST1" and len(f) == 10 and f[3] in ("tcp", "udp") and f[4] == "0" and f[6] == "-":
+            port = int(f[1])
             proof = binascii.hexlify(os.urandom(16)).decode()
-            udp = f[0] == "HOSTUDP"
+            udp = f[3] == "udp"
             if udp:
                 conn.sendall(("VERIFY\t%s\t%s\n" % (proof, binascii.hexlify(os.urandom(16)).decode())).encode())
                 ok = True
@@ -74,8 +75,7 @@ def handle(conn, addr):
                 return
             game_id = object()
             with lock:
-                games[game_id] = dict(address="%s:%d" % (addr[0], port), players=1, max=maxp, title=f[3], nick=f[4],
-                                      transport="udp" if udp else "tcp")
+                games[game_id] = dict(address="%s:%d" % (addr[0], port), players=1, rest=f[2:])
             log("listed %s:%d" % (addr[0], port))
             while True:
                 line = read_line(conn, buf)
@@ -85,16 +85,9 @@ def handle(conn, addr):
                     with lock:
                         games[game_id]["players"] = int(line.split("\t")[1])
                 conn.sendall(b"OK\n")
-        elif f[0] in ("LISTUDP", "LIST3", "LIST2"):
-            out = []
+        elif f == ["FKLIST1"]:
             with lock:
-                for g in games.values():
-                    if f[0] == "LISTUDP":
-                        out.append("GAME\t%s\t%d\t%d\t%s\t%s\t%s" % (g["address"], g["players"], g["max"], g["title"], g["nick"], g["transport"]))
-                    elif f[0] == "LIST3":
-                        out.append("GAME\t%s\t%d\t%d\t%s\t%s" % (g["address"], g["players"], g["max"], g["title"], g["nick"]))
-                    else:
-                        out.append("GAME\t%s\t%d\t%s\t%s" % (g["address"], g["max"], g["title"], g["nick"]))
+                out = ["\t".join(["GAME", g["address"], str(g["players"])] + g["rest"]) for g in games.values()]
             conn.sendall(("\n".join(out + ["END"]) + "\n").encode())
         else:
             conn.sendall(b"ERR\n")
