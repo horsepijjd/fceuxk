@@ -12,7 +12,7 @@ Shared by the Win32 and Qt ports. Headers document every function; this is the m
 | `chat.h` | Chat log, on-screen display, `>_` prompt API for drivers, transport sender/receiver, movie subtitles |
 | `automovie.h` | Automatic movies: `FK_AutoMovieStart/Stop/NewSegment`, per-kind toggles |
 | `matterbridge.h` | Matterbridge API client (offline, native netplay host) |
-| `kaillera_sync.h` | Kaillera: the `FKK2` per-frame payload protocol (32 bytes per player) (`FK_KSync`, wire format in the header) over a `kailleraModifyPlayValues`/`kailleraChatSend` pair (`FK_KSyncTransport`), and the driver API bound to the session (`FK_KailleraBegin/WantsFrame/SyncStep/Poll/RequestEnd/End`, `FK_KailleraReceiveChat`, `FK_KailleraPlayerDropped`). Win32 backend: `drivers/win/fk_kaillera.cpp`; tests: `tests/fceuxk/run_kaillera_sync.{sh,ps1}`, `run_kaillera_smoke.ps1`, `run_kaillera_e2e.ps1`. |
+| `kaillera_sync.h` | Kaillera: the `FKK2` per-frame payload protocol (5 bytes per player in every call, transfers as back-to-back calls) (`FK_KSync`, wire format in the header) over a `kailleraModifyPlayValues`/`kailleraChatSend` pair (`FK_KSyncTransport`), and the driver API bound to the session (`FK_KailleraBegin/WantsFrame/SyncStep/Poll/RequestEnd/End`, `FK_KailleraReceiveChat`, `FK_KailleraPlayerDropped`). Win32 backend: `drivers/win/fk_kaillera.cpp`; tests: `tests/fceuxk/run_kaillera_sync.{sh,ps1}`, `run_kaillera_smoke.ps1`, `run_kaillera_e2e.ps1`. |
 | `fsutil.h` | UTF-8 file helpers |
 | `hooks.h` | Calls from the FCEUX core (not for drivers) |
 | `selftest.h` | In-emulator self-test (`tests/fceuxk/run_selftest.ps1`, Linux/macOS Qt: `tests/fceuxk/run_selftest_qt.sh`) |

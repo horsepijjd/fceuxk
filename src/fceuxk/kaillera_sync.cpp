@@ -17,13 +17,6 @@ namespace
 {
 enum
 {
-	OP_NONE = 0,
-	OP_BEGIN = 1,
-	OP_DATA = 2
-};
-
-enum
-{
 	KIND_HELLO = 1,
 	KIND_STATE = 2
 };
@@ -37,10 +30,8 @@ enum
 
 const size_t kBatteryRawLimit = FK_BATTERY_SIZE_LIMIT + 6 + 4 * 255;   // FK_SessionApplyBattery's limit
 const size_t kSentChatKept = 16;
-const uint8_t kSeqMask = 0x3F;        // control byte bits 5-0
-const size_t kDataOffset = 2;         // data op: blob bytes at [2..31]
-const size_t kBeginUsed = 16;         // begin op: bytes [0..15] used, the rest is zero
-const size_t kNoneUsed = 3;           // none op: magic, control, pad
+const uint8_t kSeqMask = 0x03;        // data control byte bits 1-0
+const size_t kFrameExtra = 8;         // framed blob: uint32 size + blob + uint32 CRC-32
 
 bool ZeroFrom(const uint8_t *slot, size_t from)
 {
@@ -81,7 +72,7 @@ std::string PlayerText(int index)
 }
 
 FK_KSync::FK_KSync()
-	: core(NULL), mode(MODE_IDLE), ticks(0), nextId(1), stateAllowed(false), stateInFlight(false),
+	: core(NULL), mode(MODE_IDLE), ticks(0), stateAllowed(false), stateInFlight(false),
 	  localRomKnown(false)
 {
 	memset(absent, 0, sizeof(absent));
@@ -113,7 +104,6 @@ bool FK_KSync::Start(const FK_KSyncTransport &t, FK_KSyncCore *c, const FK_KSync
 	mode = MODE_STARTUP;
 	endReason.clear();
 	ticks = 0;
-	nextId = 1;
 	outgoing.clear();
 	for (int i = 0; i < FK_KSYNC_MAX_SLOTS; i++)
 	{
@@ -137,14 +127,7 @@ bool FK_KSync::Start(const FK_KSyncTransport &t, FK_KSyncCore *c, const FK_KSync
 			err = "Could not read the game's settings or battery save.";
 			return false;
 		}
-		Outgoing out;
-		out.id = nextId++;
-		out.kind = KIND_HELLO;
-		out.bytes.swap(hello);
-		out.offset = 0;
-		out.chunks = 0;
-		out.begun = false;
-		outgoing.push_back(out);
+		Queue(KIND_HELLO, hello);
 		if (transport.chatSend)
 		{
 			char sentinel[8];
@@ -203,25 +186,34 @@ std::vector<uint8_t> FK_KSync::BuildHello()
 	return h;
 }
 
+void FK_KSync::Queue(uint8_t kind, const std::vector<uint8_t> &blob)
+{
+	Outgoing out;
+	out.kind = kind;
+	Append32(out.bytes, (uint32_t)blob.size());
+	out.bytes.insert(out.bytes.end(), blob.begin(), blob.end());
+	Append32(out.bytes, FK_Crc32(0, &blob[0], blob.size()));
+	out.offset = 0;
+	out.chunks = 0;
+	out.begun = false;
+	outgoing.push_back(out);
+}
+
 void FK_KSync::BuildSend(uint8_t *out, uint8_t pad)
 {
 	memset(out, 0, FK_KSYNC_PAYLOAD);
-	out[0] = FK_KSYNC_MAGIC;
 	if (outgoing.empty())
 	{
-		out[1] = OP_NONE << 6;
-		out[2] = pad;
+		out[0] = FK_KSYNC_IDLE;
+		out[1] = pad;
 		return;
 	}
 	Outgoing &o = outgoing.front();
 	if (!o.begun)
 	{
-		out[1] = OP_BEGIN << 6;
-		out[2] = pad;
-		Put32(out + 3, o.id);
-		Put32(out + 7, (uint32_t)o.bytes.size());
-		out[11] = o.kind;
-		Put32(out + 12, FK_Crc32(0, &o.bytes[0], o.bytes.size()));
+		out[0] = FK_KSYNC_BEGIN;
+		out[1] = pad;
+		out[2] = o.kind;
 		o.begun = true;
 		return;
 	}
@@ -229,8 +221,8 @@ void FK_KSync::BuildSend(uint8_t *out, uint8_t pad)
 	size_t chunk = o.bytes.size() - o.offset;
 	if (chunk > FK_KSYNC_CHUNK)
 		chunk = FK_KSYNC_CHUNK;
-	out[1] = (uint8_t)((OP_DATA << 6) | (o.chunks & kSeqMask));
-	memcpy(out + kDataOffset, &o.bytes[o.offset], chunk);
+	out[0] = (uint8_t)(FK_KSYNC_DATA | (o.chunks & kSeqMask));
+	memcpy(out + 1, &o.bytes[o.offset], chunk);
 	o.offset += chunk;
 	o.chunks++;
 	if (o.offset >= o.bytes.size())
@@ -277,13 +269,13 @@ FK_KSync::StepResult FK_KSync::Step(uint8_t localPad, uint8_t joy[4])
 			Fail(PlayerText(i) + " is running an older FCEUXK version (Kaillera protocol FKK1). Everyone needs the same FCEUXK version.");
 			return STEP_ENDED;
 		}
-		if (slot[0] != FK_KSYNC_MAGIC)
+		if (slot[0] != FK_KSYNC_IDLE && slot[0] != FK_KSYNC_BEGIN && (slot[0] & ~kSeqMask) != FK_KSYNC_DATA)
 		{
 			Fail(PlayerText(i) + " is not running FCEUXK (Kaillera protocol mismatch).");
 			return STEP_ENDED;
 		}
-		if (i < 4 && (slot[1] >> 6) != OP_DATA)
-			pads[i] = slot[2];
+		if (i < 4 && (slot[0] & ~kSeqMask) != FK_KSYNC_DATA)
+			pads[i] = slot[1];
 		if (!ProcessSlot(i, slot, frame))
 			return STEP_ENDED;
 	}
@@ -310,41 +302,32 @@ FK_KSync::StepResult FK_KSync::Step(uint8_t localPad, uint8_t joy[4])
 
 bool FK_KSync::ProcessSlot(int index, const uint8_t *slot, bool frame)
 {
-	const uint8_t op = slot[1] >> 6;
-	const uint8_t seq = slot[1] & kSeqMask;
 	Incoming &in = incoming[index];
-	if (op == OP_NONE)
+	if (slot[0] == FK_KSYNC_IDLE)
 	{
-		if (seq || !ZeroFrom(slot, kNoneUsed))
+		if (!ZeroFrom(slot, 2))
 		{
 			Fail(PlayerText(index) + " sent malformed Kaillera data.");
 			return false;
 		}
 		return true;
 	}
-	if (op == OP_BEGIN)
+	if (slot[0] == FK_KSYNC_BEGIN)
 	{
-		if (seq || !ZeroFrom(slot, kBeginUsed))
+		const uint8_t kind = slot[2];
+		if (!ZeroFrom(slot, 3))
 		{
 			Fail(PlayerText(index) + " sent a malformed Kaillera transfer.");
 			return false;
 		}
-		const uint32_t id = Le32(slot + 3);
-		const uint32_t size = Le32(slot + 7);
-		const uint8_t kind = slot[11];
 		if (in.active)
 		{
 			Fail(PlayerText(index) + " started a transfer before finishing the previous one.");
 			return false;
 		}
-		if (size == 0)
-		{
-			Fail(PlayerText(index) + " sent an empty transfer.");
-			return false;
-		}
 		if (kind == KIND_HELLO)
 		{
-			if (mode != MODE_STARTUP || hellos[index].done || size > FK_KSYNC_HELLO_LIMIT)
+			if (mode != MODE_STARTUP || hellos[index].done)
 			{
 				Fail(PlayerText(index) + " sent an unexpected game setup.");
 				return false;
@@ -352,12 +335,65 @@ bool FK_KSync::ProcessSlot(int index, const uint8_t *slot, bool frame)
 		}
 		else if (kind == KIND_STATE)
 		{
-			if (index != 0 || mode != MODE_PLAYING || !stateAllowed || size > FK_STATE_SIZE_LIMIT)
+			if (index != 0 || mode != MODE_PLAYING || !stateAllowed)
 			{
 				Fail(PlayerText(index) + " sent a savestate that this game does not allow.");
 				return false;
 			}
 			mode = MODE_TRANSFER;   // from the next tick on, emulation waits for the state
+		}
+		else
+		{
+			Fail(PlayerText(index) + " sent an unknown kind of Kaillera transfer.");
+			return false;
+		}
+		in = Incoming();
+		in.active = true;
+		in.kind = kind;
+		return true;
+	}
+	// Data (Step checked the control byte).
+	// in.active implies STARTUP (hello) or TRANSFER (savestate): never a frame tick.
+	if (!in.active || frame || (slot[0] & kSeqMask) != (in.chunks & kSeqMask))
+	{
+		Fail(PlayerText(index) + " sent Kaillera transfer data out of order.");
+		return false;
+	}
+	size_t len = FK_KSYNC_CHUNK;
+	if (in.total)
+	{
+		const size_t left = in.total + kFrameExtra - in.bytes.size();
+		if (len > left)
+			len = left;
+		if (!ZeroFrom(slot, 1 + len))
+		{
+			Fail(PlayerText(index) + " sent a malformed Kaillera transfer.");
+			return false;
+		}
+	}
+	in.bytes.insert(in.bytes.end(), slot + 1, slot + 1 + len);
+	in.chunks++;
+	if (!in.total)
+	{
+		// The first chunk is the blob size.
+		const uint32_t size = Le32(&in.bytes[0]);
+		if (size == 0)
+		{
+			Fail(PlayerText(index) + " sent an empty transfer.");
+			return false;
+		}
+		if (in.kind == KIND_HELLO && size > FK_KSYNC_HELLO_LIMIT)
+		{
+			Fail(PlayerText(index) + " sent an unexpected game setup.");
+			return false;
+		}
+		if (in.kind == KIND_STATE)
+		{
+			if (size > FK_STATE_SIZE_LIMIT)
+			{
+				Fail(PlayerText(index) + " sent a savestate that this game does not allow.");
+				return false;
+			}
 			if (core)
 			{
 				char msg[120];
@@ -366,56 +402,23 @@ bool FK_KSync::ProcessSlot(int index, const uint8_t *slot, bool frame)
 				core->ChatSystem(msg);
 			}
 		}
-		else
-		{
-			Fail(PlayerText(index) + " sent an unknown kind of Kaillera transfer.");
-			return false;
-		}
-		in.active = true;
-		in.id = id;
-		in.kind = kind;
 		in.total = size;
-		in.crc = Le32(slot + 12);
-		in.chunks = 0;
-		in.bytes.clear();
-		in.bytes.reserve(size);
+		in.bytes.reserve(size + kFrameExtra);
 		return true;
 	}
-	if (op == OP_DATA)
+	if (in.bytes.size() < in.total + kFrameExtra)
+		return true;
+	const uint8_t *blob = &in.bytes[4];
+	if (FK_Crc32(0, blob, in.total) != Le32(blob + in.total))
 	{
-		// in.active implies STARTUP (hello) or TRANSFER (savestate): never a frame tick.
-		if (!in.active || frame || seq != (in.chunks & kSeqMask))
-		{
-			Fail(PlayerText(index) + " sent Kaillera transfer data out of order.");
-			return false;
-		}
-		size_t len = in.total - in.bytes.size();
-		if (len > FK_KSYNC_CHUNK)
-			len = FK_KSYNC_CHUNK;
-		if (!ZeroFrom(slot, kDataOffset + len))
-		{
-			Fail(PlayerText(index) + " sent a malformed Kaillera transfer.");
-			return false;
-		}
-		in.bytes.insert(in.bytes.end(), slot + kDataOffset, slot + kDataOffset + len);
-		in.chunks++;
-		if (in.bytes.size() < in.total)
-			return true;
-		if (FK_Crc32(0, &in.bytes[0], in.bytes.size()) != in.crc)
-		{
-			Fail(PlayerText(index) + "'s Kaillera transfer is corrupt (CRC mismatch).");
-			return false;
-		}
-		std::vector<uint8_t> bytes;
-		bytes.swap(in.bytes);
-		const uint8_t kind = in.kind;
-		in = Incoming();
-		return BlobComplete(index, kind, bytes);
+		Fail(PlayerText(index) + "'s Kaillera transfer is corrupt (CRC mismatch).");
+		return false;
 	}
-	Fail(PlayerText(index) + " sent an unknown Kaillera command.");
-	return false;
+	std::vector<uint8_t> bytes(blob, blob + in.total);
+	const uint8_t kind = in.kind;
+	in = Incoming();
+	return BlobComplete(index, kind, bytes);
 }
-
 bool FK_KSync::BlobComplete(int index, uint8_t kind, std::vector<uint8_t> &bytes)
 {
 	if (kind == KIND_HELLO)
@@ -588,14 +591,7 @@ bool FK_KSync::SendState(const std::vector<uint8_t> &state)
 {
 	if (!CanSendState() || state.empty() || state.size() > FK_STATE_SIZE_LIMIT)
 		return false;
-	Outgoing out;
-	out.id = nextId++;
-	out.kind = KIND_STATE;
-	out.bytes = state;
-	out.offset = 0;
-	out.chunks = 0;
-	out.begun = false;
-	outgoing.push_back(out);
+	Queue(KIND_STATE, state);
 	stateInFlight = true;
 	return true;
 }
@@ -693,10 +689,10 @@ void FK_KSync::Progress(uint64_t *done, uint64_t *total, bool *sending) const
 		{
 			if (i == options.localPlayer - 1)
 				continue;
-			if (incoming[i].active)
+			if (incoming[i].active && incoming[i].total)
 			{
 				d += incoming[i].bytes.size();
-				t += incoming[i].total;
+				t += incoming[i].total + kFrameExtra;
 			}
 		}
 	}
