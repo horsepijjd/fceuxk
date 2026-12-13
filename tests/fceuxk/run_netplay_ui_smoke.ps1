@@ -170,7 +170,6 @@ try {
 	SetItem $netB $IDC_CHAT_INPUT 'hello game'
 	Click $netB $IDC_CHAT_SEND
 	$log = WaitText $netA $IDC_CHAT_LOG 'UiGuest: hello game'
-",' / '))"
 	Check ($log -match 'UiGuest: hello game') 'in-game chat from the dialog reaches the host'
 	Menu $a.Process $ID_FK_ENCRYPTION
 	$sec = WaitWindow $a.Process 'Netplay Encryption'
