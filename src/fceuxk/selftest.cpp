@@ -231,7 +231,8 @@ void TestStateAndBattery()
 		RAM[0x7F0] ^= 0xFF;   // make sure RAM differs from the saved state
 	Check(FK_SessionApplyState(&s1[0], s1.size()), "state apply");
 	Check(!memcmp(RAM, &ram1[0], 0x800), "state apply restores RAM");
-	Check(currFrameCounter == frameBefore, "state apply does not touch the movie frame counter");
+	// The state restores FCEUX's frame counter (FRAM chunk) but no movie mode or movie data.
+	Check(FCEUMOV_Mode(MOVIEMODE_INACTIVE) && currFrameCounter <= frameBefore, "state apply leaves the movie system alone");
 
 	std::vector<uint8_t> broken = s1;
 	broken[4] = 0xFF; broken[5] = 0xFF; broken[6] = 0xFF; broken[7] = 0x7F;  // 2 GiB body
@@ -298,7 +299,6 @@ void TestChatMovie()
 	Check(FK_ChatAvailable(), "chat available while recording");
 
 	RunFrames(10);
-	const int frame1 = currFrameCounter;
 	Check(FK_ChatPromptOpen() && FK_ChatPromptActive(), "chat prompt opens");
 	const char *typed = "hello worldX";
 	for (const char *p = typed; *p; p++)
@@ -309,6 +309,7 @@ void TestChatMovie()
 	Check(FK_ChatPromptText() == "hello world", "prompt editing (characters, UTF-8 backspace)");
 	RunFrames(2);              // draws the prompt; local pads are zeroed while typing
 	Check(joy[0] == 0, "local input suppressed while the prompt is open");
+	const int frame1 = currFrameCounter;
 	FK_ChatPromptEnter();
 	Check(!FK_ChatPromptActive(), "Enter sends and closes the prompt");
 
