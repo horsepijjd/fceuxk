@@ -38,10 +38,13 @@ $flags = '/nologo /EHsc /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS'
 $test = Join-Path $build 'fk_avi_test.exe'
 $check = Join-Path $build 'fk_avi_check.exe'
 $checkSource = '"' + (Join-Path $here 'fk_avi_check.cpp') + '"'
+$list = Join-Path $build 'fk_acm_list.exe'
+$listSource = '"' + (Join-Path $here 'fk_acm_list.cpp') + '"'
 
 $cmd = "@echo off`r`ncall `"$VcVars`" $Arch >nul 2>&1`r`ncd /d `"$build`" || exit /b 1`r`n" +
 	"cl $flags /Fe`"$test`" $($sources -join ' ') 2>&1 || exit /b 1`r`n" +
-	"cl $flags /Fe`"$check`" $checkSource 2>&1 || exit /b 1`r`n"
+	"cl $flags /Fe`"$check`" $checkSource 2>&1 || exit /b 1`r`n" +
+	"cl $flags /Fe`"$list`" $listSource 2>&1 || exit /b 1`r`n"
 $script = Join-Path $build 'build.cmd'
 [System.IO.File]::WriteAllText($script, $cmd)
 # Windows PowerShell 5.1 turns native stderr into errors under 'Stop'.

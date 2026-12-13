@@ -6,9 +6,16 @@
 //             super index from beyond 4 GiB
 //   split     classic AVI split at the default 2000 MiB into name_part2.avi
 //   dwstart   codec delay compensation with a fixed delay, dwStart on and off
-//   rates     PAL frame rate, sound rate change during the recording, no audio
-//   acm       every installed ACM codec among MP3, IMA ADPCM, MS ADPCM and GSM 6.10,
-//             with the measured codec delay, dwStart on and off
+//   rates     PAL frame rate, no audio, and the rate lock: audio delivered at
+//             another rate is refused and covered with silence
+//   acm       every format tag the ACM selector offers for mono 16-bit PCM at
+//             11025, 22050, 44100, 48000 and 96000 Hz (highest bitrate), OpenDML
+//             and classic split, dwStart on and off: headers, counts, ACM decode
+//             length and A/V offset of noise bursts (< 1 ms)
+//   acmall    every format (all bitrates) offered at 44100 and 48000 Hz, OpenDML
+//
+// ACM drivers that are not installed system-wide can be loaded for the test
+// process with FK_AVI_ACM_DRIVERS=path1.acm;path2.acm (see acm_local.h).
 //   vcm       compressed video through Microsoft Video 1 when it is installed
 //
 // Usage: fk_avi_test.exe <output dir> [test ...]   (default: all tests)
@@ -23,6 +30,7 @@
 #include <vfw.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +39,7 @@
 #include <vector>
 
 #include "../../src/drivers/win/fk_avi_recorder.h"
+#include "acm_local.h"
 #include "avi_check.h"
 
 #pragma comment(lib, "msacm32.lib")
@@ -101,7 +110,7 @@ struct Source
 	std::uint64_t samples = 0;
 	std::uint32_t rate, scale;
 
-	Source(std::uint32_t r, std::uint32_t s) : picture(std::size_t(width) * height * 3), rate(r), scale(s)
+	Source(std::uint32_t r, std::uint32_t s, int w = width, int h = height) : picture(std::size_t(w) * h * 3), rate(r), scale(s)
 	{
 		for (std::size_t i = 0; i < picture.size(); ++i)
 			picture[i] = std::uint8_t(i * 7);
@@ -475,8 +484,8 @@ void test_dwstart()
 void test_rates()
 {
 	{
-		const std::string test = "pal-rate-change";
-		std::printf("[%s] PAL frame rate, sound rate 44100 -> 48000 -> 22050 during the recording\n", test.c_str());
+		const std::string test = "pal";
+		std::printf("[%s] PAL frame rate, 44100 Hz\n", test.c_str());
 		const std::string path = path_of("fk_pal.avi");
 		FkAviSettings settings;
 		settings.acmCompression = false;
@@ -487,9 +496,7 @@ void test_rates()
 		else
 		{
 			Source source(pal_fps, fps_scale);
-			record(test, recorder, source, 500, 44100, 0);
-			record(test, recorder, source, 500, 48000, 500);
-			record(test, recorder, source, 500, 22050, 1000);
+			record(test, recorder, source, 1500, 44100, 0);
 			expect(recorder.close(), test, "close failed");
 			const avicheck::Report r = avicheck::check(path.c_str());
 			print_report(path, r);
@@ -498,11 +505,8 @@ void test_rates()
 				expect(std::uint64_t(r.streams[0].rate) * fps_scale == std::uint64_t(pal_fps) * r.streams[0].scale,
 				       test, "PAL rate/scale do not give the PAL frame rate");
 				expect(r.streams[1].rate == 88200, test, "audio rate is not 44100 Hz");
-				// 1500 PAL frames at 44100 Hz.
-				const double expected = 1500.0 * fps_scale / pal_fps * 44100;
-				const double got = double(audio_blocks(r));
-				expect(got > expected - 4 && got < expected + 4, test, "audio samples " + std::to_string(got) +
-				       " differ from the " + std::to_string(expected) + " expected after resampling");
+				expect(audio_blocks(r) == source.samples, test, "audio samples " + std::to_string(audio_blocks(r)) +
+				       " != " + std::to_string(source.samples));
 			}
 		}
 		remove_file(path);
@@ -532,48 +536,6 @@ void test_rates()
 		}
 		remove_file(path);
 	}
-}
-
-struct FoundFormat
-{
-	WORD tag;
-	std::vector<BYTE> format;
-	std::string name;
-};
-
-struct EnumContext
-{
-	DWORD rate;
-	std::vector<FoundFormat> *found;
-};
-
-BOOL CALLBACK enum_format(HACMDRIVERID, LPACMFORMATDETAILS details, DWORD_PTR instance, DWORD)
-{
-	const EnumContext &context = *reinterpret_cast<const EnumContext *>(instance);
-	std::vector<FoundFormat> &found = *context.found;
-	const WAVEFORMATEX *wfx = details->pwfx;
-	if (wfx->nChannels != 1 || wfx->nSamplesPerSec != context.rate || wfx->wFormatTag == WAVE_FORMAT_PCM)
-		return TRUE;
-	for (std::size_t i = 0; i < found.size(); ++i)
-		if (found[i].tag == wfx->wFormatTag)
-		{
-			// Keep the first rate that has the codec, and its highest bitrate.
-			const WAVEFORMATEX *old = reinterpret_cast<const WAVEFORMATEX *>(found[i].format.data());
-			if (old->nSamplesPerSec == wfx->nSamplesPerSec && wfx->nAvgBytesPerSec > old->nAvgBytesPerSec)
-			{
-				const BYTE *raw = reinterpret_cast<const BYTE *>(wfx);
-				found[i].format.assign(raw, raw + sizeof(WAVEFORMATEX) + wfx->cbSize);
-				found[i].name = details->szFormat;
-			}
-			return TRUE;
-		}
-	FoundFormat f;
-	f.tag = wfx->wFormatTag;
-	const BYTE *raw = reinterpret_cast<const BYTE *>(wfx);
-	f.format.assign(raw, raw + sizeof(WAVEFORMATEX) + wfx->cbSize);
-	f.name = details->szFormat;
-	found.push_back(f);
-	return TRUE;
 }
 
 WAVEFORMATEX mono_pcm(DWORD rate)
@@ -642,12 +604,37 @@ bool decode_audio(const std::string &path, const avicheck::Stream &stream, const
 
 const unsigned burst_size = 512;
 
+// Noise with a gentle low-pass (6 passes of [1 2 1] / 4, about rate / 8 wide) so that
+// low-bitrate codecs still reproduce its shape.
 std::int16_t burst_sample(unsigned i)
 {
-	std::uint32_t random = 7;
-	for (unsigned k = 0; k <= i; ++k)
-		random = random * 1664525u + 1013904223u;
-	return std::int16_t(int(random >> 17) - 16384);
+	static std::vector<std::int16_t> table;
+	if (table.empty())
+	{
+		std::vector<double> shape(burst_size + 2, 0.0);
+		std::uint32_t random = 7;
+		for (unsigned k = 1; k <= burst_size; ++k)
+		{
+			random = random * 1664525u + 1013904223u;
+			shape[k] = int(random >> 17) - 16384;
+		}
+		for (int pass = 0; pass < 6; ++pass)
+		{
+			double previous = 0;
+			for (unsigned k = 1; k <= burst_size; ++k)
+			{
+				const double current = shape[k];
+				shape[k] = (previous + 2 * current + shape[k + 1]) / 4;
+				previous = current;
+			}
+		}
+		double peak = 1;
+		for (unsigned k = 1; k <= burst_size; ++k)
+			peak = std::max(peak, std::fabs(shape[k]));
+		for (unsigned k = 1; k <= burst_size; ++k)
+			table.push_back(std::int16_t(shape[k] * 16000 / peak));
+	}
+	return i < table.size() ? table[i] : 0;
 }
 
 // Finds the burst in the decoded audio by cross-correlation; returns -1 when not found.
@@ -662,9 +649,14 @@ long find_burst(const std::vector<std::int16_t> &decoded, long expected, long ra
 	{
 		if (std::size_t(at) + burst_size > decoded.size())
 			break;
-		double correlation = 0;
+		// Normalized by the decoded energy so loud codec noise does not outweigh the burst's shape.
+		double correlation = 0, energy = 0;
 		for (unsigned i = 0; i < burst_size; ++i)
+		{
 			correlation += double(decoded[at + i]) * burst[i];
+			energy += double(decoded[at + i]) * decoded[at + i];
+		}
+		correlation = energy > 0 ? correlation / std::sqrt(energy) : 0;
 		if (correlation > best)
 		{
 			best = correlation;
@@ -674,137 +666,8 @@ long find_burst(const std::vector<std::int16_t> &decoded, long expected, long ra
 	return position;
 }
 
-// Records silence with a noise burst at the start of frame 60's audio, then
-// decodes the stream and checks that the burst plays when frame 60 is shown:
-// at (60 + dwStart) frames with dwStart, at (60 + held frames) with frame compensation.
-void test_acm_codec(const FoundFormat &codec, bool use_dwstart)
-{
-	const WAVEFORMATEX *wfx = reinterpret_cast<const WAVEFORMATEX *>(codec.format.data());
-	const unsigned rate = wfx->nSamplesPerSec;
-	char label[48];
-	std::snprintf(label, sizeof(label), "acm-%04x-%s", codec.tag, use_dwstart ? "dwstart" : "hold");
-	const std::string test = label;
-	std::printf("[%s] %s (%u bytes/s)\n", test.c_str(), codec.name.c_str(), unsigned(wfx->nAvgBytesPerSec));
-	const std::string path = path_of("fk_" + test + ".avi");
-	FkAviSettings settings;
-	settings.useDwStart = use_dwstart;
-	FkAviOptions options = test_options();
-	options.audioFormat = wfx;
-	FkAviRecorder recorder;
-	if (recorder.begin(path.c_str(), width, height, ntsc_fps, fps_scale, rate, settings, options) !=
-	    FkAviRecorder::BEGIN_STARTED)
-	{
-		fail(test, "begin failed");
-		return;
-	}
-	const unsigned compensation = recorder.compensationFrames();
-	const unsigned held = use_dwstart ? 0 : compensation;
-	std::printf("    measured codec delay %u samples -> %u frame(s), %u samples of silence\n",
-	            recorder.codecDelaySamples(), compensation, recorder.leadingSilenceSamples());
-	Source source(ntsc_fps, fps_scale);
-	const std::uint32_t frames = 600, burst_frame = 60;
-	std::uint64_t burst_at = 0;
-	for (std::uint32_t f = 0; f < frames; ++f)
-	{
-		const unsigned count = source.samples_for(f, rate);
-		std::vector<std::int16_t> audio(count, 0);
-		if (f == burst_frame)
-		{
-			burst_at = source.samples;
-			for (unsigned i = 0; i < burst_size && i < count; ++i)
-				audio[i] = burst_sample(i);
-		}
-		source.samples += count;
-		if (!recorder.addAudio(audio.data(), count, rate) || !recorder.addVideo(source.frame(f)))
-		{
-			fail(test, "recording failed at frame " + std::to_string(f));
-			break;
-		}
-	}
-	expect(recorder.close(), test, "close failed");
-	const avicheck::Report r = avicheck::check(path.c_str());
-	print_report(path, r);
-	if (report_ok(test, path, r) && r.streams.size() == 2)
-	{
-		expect(r.streams[1].format_tag == codec.tag, test, "audio format tag mismatch");
-		expect(r.streams[1].samples_per_sec == rate, test, "audio sample rate mismatch");
-		expect(r.streams[0].start == (use_dwstart ? compensation : 0), test, "video dwStart mismatch");
-		expect(r.video_frames() == frames + held, test, "video frame count mismatch");
-		vfw_check(test, path, long(r.video_frames()), long(r.streams[0].start), long(r.streams[1].length), held, 0);
-		// The audio stream must cover the recorded samples plus the silence.
-		const avicheck::Stream &a = r.streams[1];
-		const double seconds = double(a.length) * a.scale / a.rate;
-		const double recorded = double(source.samples + recorder.leadingSilenceSamples()) / rate;
-		// Byte-clock formats (ADPCM) round nAvgBytesPerSec, so allow 1%.
-		expect(seconds + recorded * 0.01 + 0.001 >= recorded && seconds < recorded * 1.01 + 0.25, test,
-		       "audio duration " + std::to_string(seconds) + " s for " + std::to_string(recorded) + " s of input");
+#include "acm_cases.inc"
 
-		std::vector<std::int16_t> decoded;
-		if (!decode_audio(path, a, codec.format, decoded))
-			fail(test, "could not decode the recorded audio");
-		else
-		{
-			const double frame_time = double(fps_scale) / ntsc_fps;
-			const double video_time = (burst_frame + r.streams[0].start + held) * frame_time;
-			const long expected = long(video_time * rate + 0.5);
-			const long found = find_burst(decoded, expected, long(rate / 5));
-			if (found < 0)
-				fail(test, "burst not found in the decoded audio");
-			else
-			{
-				const double error_ms = (double(found) / rate - video_time) * 1000.0;
-				std::printf("    burst decoded at sample %ld, frame %u shown at sample %.1f: A/V offset %+.2f ms "
-				            "(uncompensated it would be %+.2f ms)\n", found, burst_frame, video_time * rate, error_ms,
-				            (double(found) - double(burst_at) - recorder.leadingSilenceSamples()) * 1000.0 / rate);
-				expect(error_ms > -1.0 && error_ms < 1.0, test, "audio and video are more than 1 ms apart");
-			}
-		}
-	}
-	remove_file(path);
-}
-
-void test_acm()
-{
-	DWORD max_size = 0;
-	if (acmMetrics(nullptr, ACM_METRIC_MAX_SIZE_FORMAT, &max_size) != MMSYSERR_NOERROR || max_size < sizeof(WAVEFORMATEX))
-	{
-		std::printf("[acm] SKIPPED: no ACM drivers\n");
-		return;
-	}
-	std::vector<FoundFormat> found;
-	const DWORD rates[] = {44100, 48000, 32000, 22050, 24000, 16000, 11025, 8000};
-	for (std::size_t k = 0; k < sizeof(rates) / sizeof(rates[0]); ++k)
-	{
-		std::vector<BYTE> buffer(max_size);
-		WAVEFORMATEX *wfx = reinterpret_cast<WAVEFORMATEX *>(buffer.data());
-		*wfx = mono_pcm(rates[k]);
-		ACMFORMATDETAILS details = {};
-		details.cbStruct = sizeof(details);
-		details.pwfx = wfx;
-		details.cbwfx = max_size;
-		EnumContext context = {rates[k], &found};
-		acmFormatEnum(nullptr, &details, enum_format, DWORD_PTR(&context),
-		              ACM_FORMATENUMF_CONVERT | ACM_FORMATENUMF_NSAMPLESPERSEC | ACM_FORMATENUMF_NCHANNELS);
-	}
-	const WORD wanted[] = {WAVE_FORMAT_MPEGLAYER3, WAVE_FORMAT_IMA_ADPCM, WAVE_FORMAT_ADPCM, WAVE_FORMAT_GSM610};
-	unsigned tested = 0;
-	for (std::size_t w = 0; w < sizeof(wanted) / sizeof(wanted[0]); ++w)
-	{
-		bool have = false;
-		for (std::size_t i = 0; i < found.size(); ++i)
-			if (found[i].tag == wanted[w])
-			{
-				have = true;
-				++tested;
-				test_acm_codec(found[i], true);
-				test_acm_codec(found[i], false);
-			}
-		if (!have)
-			std::printf("[acm-%04x] SKIPPED: no mono encoder for this format is installed\n", wanted[w]);
-	}
-	if (!tested)
-		std::printf("[acm] SKIPPED: none of MP3, IMA ADPCM, MS ADPCM, GSM 6.10 is installed\n");
-}
 
 void test_vcm()
 {
@@ -857,13 +720,15 @@ int main(int argc, char **argv)
 {
 	if (argc < 2)
 	{
-		std::printf("usage: fk_avi_test <output dir> [opendml|split|dwstart|rates|acm|vcm ...]\n");
+		std::printf("usage: fk_avi_test <output dir> [opendml|split|dwstart|rates|acm|acmall|vcm ...]\n");
 		return 2;
 	}
 	out_dir = argv[1];
 	const char *keep = std::getenv("FK_AVI_KEEP");
 	keep_files = keep && *keep == '1';
 	CreateDirectoryA(out_dir.c_str(), nullptr);
+	std::printf("%s test build\n", sizeof(void *) == 8 ? "64-bit" : "32-bit");
+	acmlocal::add_from_environment();
 	std::vector<std::string> tests;
 	for (int i = 2; i < argc; ++i)
 		tests.push_back(argv[i]);
@@ -882,7 +747,12 @@ int main(int argc, char **argv)
 		else if (tests[i] == "dwstart")
 			test_dwstart();
 		else if (tests[i] == "rates")
+		{
 			test_rates();
+			test_rate_lock();
+		}
+		else if (tests[i] == "acmall")
+			test_acm_all();
 		else if (tests[i] == "acm")
 			test_acm();
 		else if (tests[i] == "vcm")
@@ -894,6 +764,12 @@ int main(int argc, char **argv)
 			continue;
 		}
 		std::printf("    (%.1f s)\n", (GetTickCount() - started) / 1000.0);
+	}
+	if (!summary.empty())
+	{
+		std::printf("\nACM summary (%s):\n", sizeof(void *) == 8 ? "x64" : "x86");
+		for (std::size_t i = 0; i < summary.size(); ++i)
+			std::printf("  %s\n", summary[i].c_str());
 	}
 	std::printf(failures ? "FAILED: %d check(s)\n" : "PASSED\n", failures);
 	return failures ? 1 : 0;
