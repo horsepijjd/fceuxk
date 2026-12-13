@@ -1436,6 +1436,11 @@ void FCEUI_RewindToLastAutosave(void) {
 	if (!EnableAutosave || !AutoSS)
 		return;
 
+	if (FK_SessionActive()) {
+		FCEU_DispMessage("State loads are disabled during an online session.", 0);
+		return; // FCEUXK: would desync an online session
+	}
+
 	if (AutosaveStatus[AutosaveIndex] == 1) {
 		char * f;
 		f = strdup(FCEU_MakeFName(FCEUMKF_AUTOSTATE, AutosaveIndex, 0).c_str());

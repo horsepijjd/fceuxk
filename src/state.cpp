@@ -1300,9 +1300,18 @@ void BackupLoadState()
 	undoLS = true;
 }
 
+// FCEUXK: undo/redo, the state recorder and other indirect loads would desync an online session.
+static bool FK_BlockIndirectStateLoad(void)
+{
+	if (!FK_SessionActive()) return false;
+	FCEU_DispMessage("State loads are disabled during an online session.", 0);
+	return true;
+}
+
 void LoadBackup()
 {
 	if (!undoLS) return;
+	if (FK_BlockIndirectStateLoad()) return;
 	string filename = GetBackupFileName();	//Get backup filename
 	if (CheckBackupSaveStateExist())
 	{
@@ -1319,6 +1328,7 @@ void LoadBackup()
 void RedoLoadState()
 {
 	if (!redoLS) return;
+	if (FK_BlockIndirectStateLoad()) return;
 	if (!lastLoadstateMade.empty() && redoLS)
 	{
 		FCEUSS_Load(lastLoadstateMade.c_str());
@@ -1760,6 +1770,8 @@ int FCEU_StateRecorderLoadState(int snapIndex)
 {
 	int ret = -1;
 
+	if (FK_BlockIndirectStateLoad()) return ret;
+
 	if (stateRecorder != nullptr)
 	{
 		ret = stateRecorder->loadStateByIndex(snapIndex);
@@ -1770,6 +1782,8 @@ int FCEU_StateRecorderLoadState(int snapIndex)
 int FCEU_StateRecorderLoadPosition(int pos)
 {
 	int ret = -1;
+
+	if (FK_BlockIndirectStateLoad()) return ret;
 
 	if (stateRecorder != nullptr)
 	{
@@ -1798,6 +1812,8 @@ int FCEU_StateRecorderLoadPrevState(void)
 {
 	int ret = -1;
 
+	if (FK_BlockIndirectStateLoad()) return ret;
+
 	if (stateRecorder != nullptr)
 	{
 		ret = stateRecorder->loadPrevState();
@@ -1808,6 +1824,8 @@ int FCEU_StateRecorderLoadPrevState(void)
 int FCEU_StateRecorderLoadNextState(void)
 {
 	int ret = -1;
+
+	if (FK_BlockIndirectStateLoad()) return ret;
 
 	if (stateRecorder != nullptr)
 	{
