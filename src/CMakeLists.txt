@@ -670,6 +670,24 @@ set(SRC_FCEUXK
 )
 list(APPEND SRC_CORE ${SRC_FCEUXK})
 
+# FCEUXK native Kaillera client (Open Kaillera n02 core, MIT) for the Qt port; the Win32 build
+# uses kailleraclient.dll instead. The Kaillera Reborn server directory needs libcurl (below).
+option(FCEUXK_NATIVE_KAILLERA "Build the native n02 Kaillera client (Qt Netplay > Kaillera...)" ON)
+if (FCEUXK_NATIVE_KAILLERA)
+	message(STATUS "FCEUXK native Kaillera: enabled")
+	add_definitions(-DFCEUXK_NATIVE_KAILLERA)
+	list(APPEND SRC_CORE
+		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/native.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/directory.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/common/k_socket.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/core/p2p_core.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/core/p2p_instruction.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/kcore/kaillera_core.cpp
+	)
+else()
+	message(STATUS "FCEUXK native Kaillera: disabled")
+endif()
+
 # FCEUXK Matterbridge chat bridge: WinHTTP on Windows, libcurl elsewhere (optional).
 set(FK_MATTERBRIDGE_LIBS "")
 if (WIN32)
@@ -683,7 +701,7 @@ else()
 		include_directories(${CURL_INCLUDE_DIRS})
 		set(FK_MATTERBRIDGE_LIBS ${CURL_LIBRARIES})
 	else()
-		message(STATUS "FCEUXK Matterbridge: libcurl not found, Matterbridge support is disabled")
+		message(STATUS "FCEUXK Matterbridge: libcurl not found, Matterbridge support and the Kaillera server directory are disabled")
 	endif()
 endif()
 
@@ -772,6 +790,7 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/unix-netplay.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkCore.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkDialogs.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkKailleraDialog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRecord.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRiffViewer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/avi/avi-utils.cpp
