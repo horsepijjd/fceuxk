@@ -3,13 +3,13 @@
 #
 # Invoke-MovieReplay plays an .fm2 in a fresh FCEUXK (Win32) instance: its own scratch folder with
 # a copy of the executable, the ROM and a different battery save than any player had (the movie
-# must bring its own saveram), started as "fceux -playmovie <movie> <rom>" with
+# must bring its own saveram; $files adds more, e.g. disksys.rom and an FDS disk save), started as "fceux -playmovie <movie> <rom>" with
 # FCEUXK_MOVIE_TRACE. The instance logs "F <record> <crc32 RAM+battery> <fnv1a RAM> <fnv1a battery>" after every
 # movie frame (src/fceuxk/hooks.cpp) and "END <records>" when the movie finished.
 # Returns @{ Frames = @{ record -> @(crc, fnv, fnvBattery) }; Ended = bool; Records = int }.
 
 function Invoke-MovieReplay([string]$exe, [string]$movie, [byte[]]$romBytes, [string]$romName, [string]$dir,
-	[byte[]]$sav = $null, [int]$seconds = 120) {
+	[byte[]]$sav = $null, [int]$seconds = 120, [hashtable]$files = @{}) {
 	if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
 	$null = New-Item -ItemType Directory -Path $dir, (Join-Path $dir 'roms'), (Join-Path $dir 'sav'), (Join-Path $dir 'movies')
 	Get-ChildItem (Split-Path $exe) -File | Where-Object { $_.Extension -in '.exe', '.dll' -and $_.Name -ne 'kailleraclient.dll' } |
@@ -17,6 +17,7 @@ function Invoke-MovieReplay([string]$exe, [string]$movie, [byte[]]$romBytes, [st
 	$testExe = Join-Path $dir (Split-Path $exe -Leaf)
 	$rom = Join-Path $dir "roms\$romName"
 	[IO.File]::WriteAllBytes($rom, $romBytes)
+	foreach ($name in $files.Keys) { [IO.File]::WriteAllBytes((Join-Path $dir $name), [byte[]]$files[$name]) }
 	if ($sav) { [IO.File]::WriteAllBytes((Join-Path $dir ('sav\' + [IO.Path]::GetFileNameWithoutExtension($romName) + '.sav')), $sav) }
 	$copy = Join-Path $dir 'movies\replay.fm2'
 	Copy-Item -LiteralPath $movie -Destination $copy
