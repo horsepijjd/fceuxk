@@ -129,15 +129,21 @@ void FK_HookFrameDone(void)
 	if (currFrameCounter == traceFrame + 1 && FCEUMOV_Mode(MOVIEMODE_PLAY))   // a frame with movie input
 	{
 		// The hashes of the Kaillera trace (CRC-32 of RAM and the battery blob) and of the
-		// netplay test log (FNV-1a of RAM), after movie record traceFrame.
+		// netplay test log (FNV-1a of RAM, and of the battery blob for its "W" lines).
 		uint32_t crc = FK_Crc32(0, RAM, 0x800);
 		std::vector<uint8_t> battery;
+		uint32_t fnvBattery = 0;
 		if (FK_SessionCaptureBattery(battery) && !battery.empty())
+		{
 			crc = FK_Crc32(crc, &battery[0], battery.size());
+			fnvBattery = 2166136261u;
+			for (size_t i = 0; i < battery.size(); i++)
+				fnvBattery = (fnvBattery ^ battery[i]) * 16777619u;
+		}
 		uint32_t fnv = 2166136261u;
 		for (int i = 0; i < 0x800; i++)
 			fnv = (fnv ^ RAM[i]) * 16777619u;
-		fprintf(traceFile, "F %d %08x %08x\n", traceFrame, crc, fnv);
+		fprintf(traceFile, "F %d %08x %08x %08x\n", traceFrame, crc, fnv, fnvBattery);
 		traceEnded = false;
 	}
 	if (!FCEUMOV_Mode(MOVIEMODE_PLAY) && !traceEnded)

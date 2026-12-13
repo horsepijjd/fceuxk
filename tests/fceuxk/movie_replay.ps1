@@ -4,9 +4,9 @@
 # Invoke-MovieReplay plays an .fm2 in a fresh FCEUXK (Win32) instance: its own scratch folder with
 # a copy of the executable, the ROM and a different battery save than any player had (the movie
 # must bring its own saveram), started as "fceux -playmovie <movie> <rom>" with
-# FCEUXK_MOVIE_TRACE. The instance logs "F <record> <crc32 RAM+battery> <fnv1a RAM>" after every
+# FCEUXK_MOVIE_TRACE. The instance logs "F <record> <crc32 RAM+battery> <fnv1a RAM> <fnv1a battery>" after every
 # movie frame (src/fceuxk/hooks.cpp) and "END <records>" when the movie finished.
-# Returns @{ Frames = @{ record -> @(crc, fnv) }; Ended = bool; Records = int }.
+# Returns @{ Frames = @{ record -> @(crc, fnv, fnvBattery) }; Ended = bool; Records = int }.
 
 function Invoke-MovieReplay([string]$exe, [string]$movie, [byte[]]$romBytes, [string]$romName, [string]$dir,
 	[byte[]]$sav = $null, [int]$seconds = 120) {
@@ -39,7 +39,7 @@ function Invoke-MovieReplay([string]$exe, [string]$movie, [byte[]]$romBytes, [st
 	if (Test-Path $trace) {
 		foreach ($line in [IO.File]::ReadAllLines($trace)) {
 			$f = $line.Split(' ')
-			if ($f[0] -eq 'F' -and $f.Count -ge 4) { $frames[[int]$f[1]] = @($f[2], $f[3]) }
+			if ($f[0] -eq 'F' -and $f.Count -ge 5) { $frames[[int]$f[1]] = @($f[2], $f[3], $f[4]) }
 			elseif ($f[0] -eq 'END') { $records = [int]$f[1] }
 		}
 	}

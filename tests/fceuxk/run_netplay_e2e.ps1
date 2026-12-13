@@ -26,6 +26,7 @@ param(
 	[int]$TimeoutSeconds = 150
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'movie_replay.ps1')
 $Exe = (Resolve-Path $Exe).Path
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 $null = New-Item -ItemType Directory -Path $OutDir
@@ -92,11 +93,12 @@ function Check([bool]$ok, [string]$what) {
 }
 
 function Read-Log([string]$path) {
-	$r = @{ Frames = @{}; Chat = @(); Lines = @(); Done = $false; Rollbacks = 0; Exit = $null; StateLoads = @(); Connections = @(); Audio = $null }
+	$r = @{ Frames = @{}; Saves = @{}; Chat = @(); Lines = @(); Done = $false; Rollbacks = 0; Exit = $null; StateLoads = @(); Connections = @(); Audio = $null }
 	if (-not (Test-Path $path)) { return $r }
 	$r.Lines = @(Get-Content $path)
 	foreach ($l in $r.Lines) {
 		if ($l -match '^F (\d+) (\S+) (\S+) (\S+)$') { $r.Frames[[int]$Matches[1]] = "$($Matches[2]) $($Matches[3]) $($Matches[4])" }
+		elseif ($l -match '^W (\d+) (\S+)$') { $r.Saves[[int]$Matches[1]] = $Matches[2] }
 		elseif ($l -match '^CHAT (\d+) (.*)$') { $r.Chat += "$($Matches[1]) $($Matches[2])" }
 		elseif ($l -match '^DONE') { $r.Done = $true; if ($l -match 'rollbacks=(\d+)') { $r.Rollbacks = [int]$Matches[1] } }
 		elseif ($l -match '^EXIT (-?\d+)') { $r.Exit = [int]$Matches[1] }
@@ -195,7 +197,28 @@ foreach ($s in $scenarios) {
 		Check ($text -match "(?m)^comment netplay $label\r?$") "$n movie: comment netplay <address>"
 		$subs = @([regex]::Matches(($movies | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n", '(?m)^subtitle \d+ \S+: hello from P\d') | ForEach-Object { $_.Value.Trim() })
 		Check ($subs.Count -eq $wantChat) "$n movie: chat subtitles ($($subs -join '; '))"
-		Check ($text -match '(?m)^savestate ') "$n movie starts from a savestate"
+		# The game started from the host's power-on (settings, RAM seed, battery): so does the movie,
+		# with the host's battery RAM (MMC1 + battery) as saveram.
+		Check (-not ($text -match '(?m)^savestate ') -and ($text -match '(?m)^saveram ')) "$n movie starts from power-on with saveram (no savestate)"
+		# Every segment replayed offline in a fresh instance (with a .sav none of the peers had)
+		# hashes like the live game: RAM per frame, battery every 60 frames.
+		$otherSav = New-Object byte[] 8192
+		for ($b = 0; $b -lt $otherSav.Length; $b++) { $otherSav[$b] = [byte](0x3C -bxor ($b -band 0xFF)) }
+		for ($m = 0; $m -lt $movies.Count -and $m -lt 2; $m++) {
+			$offset = if ($m -eq 0) { 0 } elseif ($logs[$k].StateLoads.Count) { $logs[$k].StateLoads[0] } else { -1 }
+			$header = Get-MovieHeader $movies[$m].FullName
+			$rp = Invoke-MovieReplay $Exe $movies[$m].FullName $romBytes 'netplay-test.nes' (Join-Path $dir "replay-$k-$m") $otherSav
+			$same = 0; $diff = 0; $saves = 0; $savesDiff = 0
+			for ($f = 0; $f -lt $header.Records -and $offset + $f -lt $Frames; $f++) {
+				$v = $rp.Frames[$f]
+				$live = $logs[$k].Frames[$offset + $f]
+				if ($v -and $live -and $v[1] -eq ($live -split ' ')[0]) { $same++ } else { $diff++; if ($diff -le 3) { Write-Host "     | segment $($m + 1) record $f (live $($offset + $f)): replay $($v -join '/') live $live" } }
+				$w = $logs[$k].Saves[$offset + $f]
+				if ($w) { $saves++; if (-not $v -or $v[2] -ne $w) { $savesDiff++ } }
+			}
+			Check ($rp.Ended -and $rp.Records -eq $header.Records -and $offset -ge 0 -and $same -gt 100 -and $diff -eq 0 -and $saves -gt 0 -and $savesDiff -eq 0) `
+				"$n movie segment $($m + 1) replayed offline in sync ($same frames equal, $diff different; battery equal at $($saves - $savesDiff) of $saves checks)"
+		}
 		$recs = @([regex]::Matches($text, '(?m)^\|.*$') | ForEach-Object { $_.Value.TrimEnd() })
 		$records += ,$recs
 		if ($s.StateLoad) {
