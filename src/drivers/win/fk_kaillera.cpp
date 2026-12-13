@@ -433,7 +433,9 @@ static void RunGame(void)
 	uint64_t frames = 0;
 	int lastMode = -1;
 	std::string shownStatus;
+	DWORD statusTime = 0;
 	DWORD lastPump = 0;
+	int waits = 0;
 	while (FK_KailleraActive() && GameInfo)
 	{
 		if (traceFile)
@@ -468,7 +470,12 @@ static void RunGame(void)
 				UpdateFCEUWindow();   // messages, without throttling the transfer
 				lastPump = now;
 			}
-			if (r == FK_KSync::STEP_WAIT)
+			// kailleraModifyPlayValues returns 0 only while the client buffers its frame delay
+			// at the start of a game (each call still sends a value); it blocks otherwise. Like
+			// Snes9x++, call again at once: a sleep here delays every player in the lockstep.
+			// Sleep only if a client keeps returning 0, so a misbehaving one cannot spin the CPU.
+			waits = r == FK_KSync::STEP_WAIT ? waits + 1 : 0;
+			if (waits > 64)
 				Sleep(1);
 		}
 		if (closeGame)
@@ -478,7 +485,12 @@ static void RunGame(void)
 		}
 		FK_KailleraPoll();
 		const std::string status = FK_KailleraStatusText();
-		if (status != shownStatus)
+		// The progress changes about 100 times per transfer, and setting the window title took
+		// long enough that doing it every time made transfers on a fast connection take up to
+		// twice as long (every player waits for the slowest one in the lockstep). Progress is
+		// refreshed at most every 200 ms (like the Qt port); the start and the end show at once.
+		const DWORD statusNow = GetTickCount();
+		if (status != shownStatus && (status.empty() || shownStatus.empty() || statusNow - statusTime >= 200))
 		{
 			if (status.empty())
 				SetMainWindowText();
@@ -490,6 +502,7 @@ static void RunGame(void)
 				SetWindowTextA(hAppWnd, (std::string(title) + " - " + status).c_str());
 			}
 			shownStatus = status;
+			statusTime = statusNow;
 		}
 	}
 	if (traceFile)
