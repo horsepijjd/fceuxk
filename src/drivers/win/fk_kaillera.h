@@ -23,5 +23,8 @@ bool FK_KailleraWinClientOpen(void);
 // main.cpp DoFCEUExit: true if the exit was deferred because the Kaillera client is open; the
 // game ends, the client window is closed, and FCEUXK exits afterwards.
 bool FK_KailleraWinDeferExit(void);
+// True while a Kaillera game forces "Run in background" on (the user's setting is off).
+// fk_core.cpp saves the user's value to fceux.cfg instead.
+bool FK_KailleraWinForcedBackgroundRun(void);
 
 #endif

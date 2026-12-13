@@ -30,4 +30,8 @@ void FK_NetWinStalled(void);
 // ID_FK_DISCONNECT while native netplay is active (false otherwise, so Kaillera can take it).
 bool FK_NetWinCommand(HWND hWnd, WORD id);
 
+// True while a netplay game forces "Run in background" on (the user's setting is off).
+// fk_core.cpp saves the user's value to fceux.cfg instead.
+bool FK_NetWinForcedBackgroundRun(void);
+
 #endif

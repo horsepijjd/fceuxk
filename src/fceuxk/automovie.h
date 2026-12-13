@@ -37,6 +37,10 @@ bool FK_AutoMovieStart(void);
 void FK_AutoMovieStop(void);
 // Stop + start: a new file continuing from the current state.
 bool FK_AutoMovieNewSegment(void);
+// Native netplay: the "comment author" text of automatic movies while players join and leave
+// mid-game (everyone who played, in order). "" uses FK_SessionAuthors(). Updates the header of
+// a recording automatic movie; FK_SessionEnd does not clear it, the transport does.
+void FK_AutoMovieSetAuthors(const std::string &authors);
 // True if the movie being recorded was started by this module.
 bool FK_AutoMovieIsOwned(void);
 std::string FK_AutoMovieCurrentPath(void);

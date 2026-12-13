@@ -63,6 +63,7 @@ void BrowseFolder(QWidget *parent, QLineEdit *edit, const QString &title)
 void FkQtOpenMatterbridgeDialog(QWidget *parent)
 {
 	QDialog dialog(parent);
+	dialog.setObjectName("fkMatterbridgeDialog");
 	dialog.setWindowTitle(QObject::tr("Matterbridge"));
 	QVBoxLayout *layout = new QVBoxLayout(&dialog);
 
@@ -80,6 +81,9 @@ void FkQtOpenMatterbridgeDialog(QWidget *parent)
 	gateway->setMaxLength(120);
 	token->setMaxLength(250);
 	token->setEchoMode(QLineEdit::Password);
+	url->setObjectName("fkMbUrl");
+	gateway->setObjectName("fkMbGateway");
+	token->setObjectName("fkMbToken");
 	token->setToolTip(QObject::tr("Optional API token. It is kept in memory only and never saved."));
 	form->addRow(QObject::tr("API URL:"), url);
 	form->addRow(QObject::tr("Gateway:"), gateway);
@@ -87,16 +91,23 @@ void FkQtOpenMatterbridgeDialog(QWidget *parent)
 	layout->addLayout(form);
 
 	QCheckBox *enable = new QCheckBox(QObject::tr("Enable Matterbridge"));
+	enable->setObjectName("fkMbEnable");
 	layout->addWidget(enable);
 	QLabel *mode = new QLabel();
 	QLabel *status = new QLabel();
 	mode->setWordWrap(true);
 	status->setWordWrap(true);
+	mode->setObjectName("fkMbMode");
+	status->setObjectName("fkMbStatus");
 	layout->addWidget(mode);
 	layout->addWidget(status);
 
 	QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel);
 	layout->addWidget(buttons);
+	// Names for the UI test script (FCEUXK_NETUI_SCRIPT).
+	buttons->button(QDialogButtonBox::Ok)->setObjectName("fkMbOk");
+	buttons->button(QDialogButtonBox::Apply)->setObjectName("fkMbApply");
+	buttons->button(QDialogButtonBox::Cancel)->setObjectName("fkMbCancel");
 
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();

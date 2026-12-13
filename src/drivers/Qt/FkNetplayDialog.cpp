@@ -19,6 +19,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QIntValidator>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -1229,7 +1230,10 @@ void FkQtNetDialogEvent(int kind, const std::string &text)
 
 // ---- UI test driver --------------------------------------------------------------------------------
 // FCEUXK_NETUI_SCRIPT=<file>, one command per line ("#" comments), run from a GUI timer:
-//   menu network|encryption|waiting|disconnect|advanced   trigger the Netplay menu action
+//   menu network|encryption|waiting|disconnect|advanced|matterbridge|automovies|chat
+//                          trigger the Netplay menu action (modal dialogs open after the command)
+//   type <text>            key presses with this text to the console window (the >_ prompt)
+//   key Return|Escape      one key press and release to the console window
 //   set <name> <value>     line edit text, combo box item text, check box / radio button 0|1
 //   select <name> <row>    list or combo box row
 //   click <name>           click a button (also check boxes and radio buttons)
@@ -1350,6 +1354,9 @@ bool UiCommand(const QString &line)
 		else if (name == "encryption") item = FKQT_ENCRYPTION;
 		else if (name == "waiting") item = FKQT_WAITING_GAMES;
 		else if (name == "disconnect") item = FKQT_DISCONNECT;
+		else if (name == "matterbridge") item = FKQT_MATTERBRIDGE;
+		else if (name == "automovies") item = FKQT_AUTO_MOVIES;
+		else if (name == "chat") item = FKQT_SEND_CHAT;
 		else if (name == "advanced")
 		{
 			FkQtOpenNetplayAdvancedDialog(consoleWindow);
@@ -1363,7 +1370,39 @@ bool UiCommand(const QString &line)
 			UiLog("FAIL " + line + ": menu item missing or disabled");
 			return true;
 		}
-		act->trigger();
+		// Modal dialogs run their own event loop: open them after this command so the script
+		// timer does not run the same command again from inside that loop.
+		if (item == FKQT_MATTERBRIDGE || item == FKQT_AUTO_MOVIES)
+			QTimer::singleShot(0, act, &QAction::trigger);
+		else
+			act->trigger();
+		UiLog("OK " + line);
+		return true;
+	}
+	if (cmd == "type" || cmd == "key")
+	{
+		if (!consoleWindow)
+		{
+			UiLog("FAIL " + line + ": no console window");
+			return true;
+		}
+		if (cmd == "type")
+		{
+			const QString text = line.section(' ', 1);
+			for (int i = 0; i < text.size(); i++)
+				QCoreApplication::postEvent(consoleWindow, new QKeyEvent(QEvent::KeyPress, 0, Qt::NoModifier, QString(text[i])));
+		}
+		else
+		{
+			const int key = name == "Return" ? Qt::Key_Return : name == "Escape" ? Qt::Key_Escape : 0;
+			if (!key)
+			{
+				UiLog("FAIL " + line + ": unknown key");
+				return true;
+			}
+			QCoreApplication::postEvent(consoleWindow, new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier));
+			QCoreApplication::postEvent(consoleWindow, new QKeyEvent(QEvent::KeyRelease, key, Qt::NoModifier));
+		}
 		UiLog("OK " + line);
 		return true;
 	}

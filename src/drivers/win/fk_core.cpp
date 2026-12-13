@@ -9,6 +9,8 @@
 #include "input.h"
 #include "fk_core.h"
 #include "fk_core_res.h"
+#include "fk_netplay.h"
+#include "fk_kaillera.h"
 #include "fceuxk_resource.h"
 #include "../../input.h"
 #include "../../fceuxk/romdb.h"
@@ -136,7 +138,7 @@ void FK_CoreWinAfterConfigLoad(void)
 // Session values never reach fceux.cfg: the user's own settings and input are swapped in
 // while the file is written.
 static int savedEoptions, savedInputType[3];
-static bool savedMicrophone, inputSwapped;
+static bool savedMicrophone, inputSwapped, eoptionsSwapped;
 
 void FK_CoreWinBeforeConfigSave(void)
 {
@@ -153,9 +155,15 @@ void FK_CoreWinBeforeConfigSave(void)
 	FK_SettingsBeginConfigSave();
 	FK_SavedInput in;
 	inputSwapped = FK_SessionGetSavedInput(&in);
+	// Netplay and Kaillera games force "Run in background" on; the file keeps the user's choice.
+	const bool bgRunForced = FK_NetWinForcedBackgroundRun() || FK_KailleraWinForcedBackgroundRun();
+	eoptionsSwapped = inputSwapped || bgRunForced;
+	if (eoptionsSwapped)
+		savedEoptions = eoptions;
+	if (bgRunForced)
+		eoptions &= ~EO_BGRUN;
 	if (inputSwapped)
 	{
-		savedEoptions = eoptions;
 		memcpy(savedInputType, InputType, sizeof(savedInputType));
 		savedMicrophone = replaceP2StartWithMicrophone;
 		eoptions = in.fourscore ? (eoptions | EO_FOURSCORE) : (eoptions & ~EO_FOURSCORE);
@@ -170,10 +178,14 @@ void FK_CoreWinAfterConfigSave(void)
 {
 	if (inputSwapped)
 	{
-		eoptions = savedEoptions;
 		memcpy(InputType, savedInputType, sizeof(savedInputType));
 		replaceP2StartWithMicrophone = savedMicrophone;
 		inputSwapped = false;
+	}
+	if (eoptionsSwapped)
+	{
+		eoptions = savedEoptions;
+		eoptionsSwapped = false;
 	}
 	FK_SettingsEndConfigSave();
 }

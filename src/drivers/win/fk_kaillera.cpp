@@ -412,10 +412,18 @@ static void TraceLine(const char *what, uint64_t frame)
 }
 
 // ---- the game ------------------------------------------------------------------------------------
+static bool bgRunForced = false;
+
+bool FK_KailleraWinForcedBackgroundRun(void)
+{
+	return bgRunForced;
+}
+
 static void RunGame(void)
 {
 	const bool bgrun = (eoptions & EO_BGRUN) != 0;
 	eoptions |= EO_BGRUN;   // the other players wait for every frame, also when unfocused
+	bgRunForced = !bgrun;
 	const bool wasEnabled = IsWindowEnabled(hAppWnd) != 0;
 	if (!wasEnabled)
 		EnableWindow(hAppWnd, TRUE);
@@ -494,6 +502,7 @@ static void RunGame(void)
 		SetMainWindowText();
 	if (!bgrun)
 		eoptions &= ~EO_BGRUN;
+	bgRunForced = false;
 	if (!wasEnabled)
 		EnableWindow(hAppWnd, FALSE);
 }
