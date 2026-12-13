@@ -133,6 +133,7 @@
 #endif
 #include "Qt/FkCore.h"
 #include "Qt/FkKaillera.h"
+#include "Qt/FkNetplay.h"
 #include "../../fceuxk/session.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
 
@@ -3262,6 +3263,8 @@ void consoleWin_t::closeApp(void)
 
 	// FCEUXK: end a running Kaillera game on the emulator thread while it still runs.
 	FkQtKailleraShutdown();
+	// FCEUXK: leave a native netplay session the same way.
+	FkQtNetShutdown();
 
 	nes_shm->runEmulator = 0;
 

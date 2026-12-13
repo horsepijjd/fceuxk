@@ -1017,6 +1017,7 @@ bool FK_NetEmulate(uint8_t **gfx, int32_t **sound, int32_t *soundSize, int skip)
 // FCEUXK_NETTEST=<log>               enables the test, log file
 // FCEUXK_NETTEST_ROLE=host|guest|spectator
 // FCEUXK_NETTEST_ADDRESS=127.0.0.1:port (guest), FCEUXK_NETTEST_PORT (host, default 4046)
+// FCEUXK_NETTEST_LOOPBACK=1|0 (default 1: 127.0.0.1 only)
 // FCEUXK_NETTEST_TRANSPORT=tcp|udp, FCEUXK_NETTEST_ROLLBACK=0|1, FCEUXK_NETTEST_DELAY=-1..20
 // FCEUXK_NETTEST_ENCRYPTION=none|data|all, FCEUXK_NETTEST_FORCE=0|1
 // FCEUXK_NETTEST_ROM_TRANSFER=0|1, FCEUXK_NETTEST_STATE_TRANSFER=0|1, FCEUXK_NETTEST_START_STATE=0|1
@@ -1314,7 +1315,9 @@ void FK_NetTestRequestFromEnvironment(void)
 	o.startFromState = EnvInt("FCEUXK_NETTEST_START_STATE", 0) != 0;
 	o.maxPlayers = EnvInt("FCEUXK_NETTEST_MAX_PLAYERS", 4);
 	o.allowSpectators = true;
-	o.loopbackOnly = true;
+	// FCEUXK_NETTEST_LOOPBACK=0 listens and sends on every interface (tests between machines,
+	// e.g. a Windows build and a Linux build in WSL).
+	o.loopbackOnly = EnvInt("FCEUXK_NETTEST_LOOPBACK", 1) != 0;
 	const std::string enc = Env("FCEUXK_NETTEST_ENCRYPTION", "none");
 	o.encryption.level = enc == "all" ? Encryption::All : enc == "data" ? Encryption::Data : Encryption::None;
 	o.encryption.force = EnvInt("FCEUXK_NETTEST_FORCE", 0) != 0;

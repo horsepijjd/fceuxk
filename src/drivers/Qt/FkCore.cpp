@@ -17,6 +17,7 @@
 #include "Qt/FkCore.h"
 #include "Qt/FkDialogs.h"
 #include "Qt/FkKaillera.h"
+#include "Qt/FkNetplay.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/config.h"
 #include "Qt/fceuWrapper.h"
@@ -83,6 +84,7 @@ void BeforeConfigSave(Config *config)
 	config->setOption("SDL.FkRomFolder", romFolderSetting);
 	config->setOption("SDL.FkNetplayNickname", FK_GetNetplayNickname());
 	FkQtKailleraSaveConfig(config);
+	FkQtNetSaveConfig(config);
 	if (saveLocked)
 		FK_SettingsBeginConfigSave();
 }
@@ -205,6 +207,7 @@ void FkQtAddConfigOptions(Config *config)
 	config->addOption("SDL.FkRomFolder", "");
 	config->addOption("SDL.FkNetplayNickname", "");
 	FkQtKailleraAddConfigOptions(config);
+	FkQtNetAddConfigOptions(config);
 }
 
 void FkQtAfterConfigLoad(Config *config)
@@ -230,6 +233,7 @@ void FkQtAfterConfigLoad(Config *config)
 		nick = ConfigString(config, "SDL.NetworkUsername");
 	FK_SetNetplayNickname(nick.c_str());
 	FkQtKailleraLoadConfig(config);
+	FkQtNetLoadConfig(config);
 
 	romFolderSetting = ConfigString(config, "SDL.FkRomFolder");
 	ApplyRomFolder();
@@ -259,7 +263,7 @@ void FkQtBuildNetplayMenu(consoleWin_t *win, QMenu *menu)
 	QObject::connect(menu, SIGNAL(aboutToShow(void)), win, SLOT(mainMenuOpen(void)));
 	QObject::connect(menu, SIGNAL(aboutToHide(void)), win, SLOT(mainMenuClose(void)));
 
-	// Owned by the native netplay and Kaillera integration; disabled until they connect them.
+	// Native netplay (FkNetplay.cpp enables and connects these three) and Kaillera.
 	AddAction(menu, win, FKQT_NETWORK_PLAY, QObject::tr("&Network Play..."),
 		QObject::tr("Host or join an FCEUXK netplay game."))->setEnabled(false);
 	AddAction(menu, win, FKQT_WAITING_GAMES, QObject::tr("&Waiting Games..."),
@@ -288,26 +292,30 @@ void FkQtBuildNetplayMenu(consoleWin_t *win, QMenu *menu)
 	QObject::connect(movies, &QAction::triggered, win, [win] { FkQtOpenAutoMoviesDialog(win); });
 
 	FkQtKailleraInit(win);
+	FkQtNetInit(win);
 }
 
 void FkQtNetplayDisconnect(void)
 {
 	if (FkQtKailleraRequestEnd("You left the Kaillera game."))
 		return;
-	// Native netplay (src/fceuxk/net): end its session here when no Kaillera game runs.
+	FkQtNetRequestEnd("You left the session.");
 }
 
 void FkQtNetplayUpdateActions(void)
 {
-	// Native netplay: also enable Disconnect while its session runs.
 	if (netplayActions[FKQT_DISCONNECT])
-		netplayActions[FKQT_DISCONNECT]->setEnabled(FkQtKailleraGameOpen());
+		netplayActions[FKQT_DISCONNECT]->setEnabled(FkQtKailleraGameOpen() || FkQtNetActive());
 }
 
 void FkQtOnHardcoreChanged(bool active)
 {
 	if (netplayActions[FKQT_KAILLERA])
 		netplayActions[FKQT_KAILLERA]->setEnabled(!active && FkQtKailleraAvailable());
+	if (netplayActions[FKQT_NETWORK_PLAY])
+		netplayActions[FKQT_NETWORK_PLAY]->setEnabled(!active);
+	if (netplayActions[FKQT_WAITING_GAMES])
+		netplayActions[FKQT_WAITING_GAMES]->setEnabled(!active);
 }
 
 QAction *FkQtNetplayAction(FkQtNetplayItem item)

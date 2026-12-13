@@ -45,6 +45,9 @@ bool fceuWrapperTryLock(const char *filename, int line, const char *func, int ti
 bool fceuWrapperIsLocked(void);
 void fceuWrapperUnLock(void);
 void fceuWrapperYieldLock(void);
+// FCEUXK: releases every lock level held by this thread (returns the depth) and takes them back.
+int  fceuWrapperReleaseLock(void);
+void fceuWrapperRestoreLock(int depth);
 int  fceuWrapperSoftReset(void);
 int  fceuWrapperHardReset(void);
 int  fceuWrapperTogglePause(void);
