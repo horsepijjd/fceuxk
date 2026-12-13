@@ -62,6 +62,7 @@ extern "C"
 #endif
 #include "Qt/fceux_git_info.h"
 #include "../../version.h"
+#include "../../fceuxk/version.h"
 #include "../../fceu.h"
 
 static const char *Authors[] = {
@@ -101,7 +102,7 @@ AboutWindow::AboutWindow(QWidget *parent)
 
 	pm2 = pm.scaled( 128, 128 );
 
-	setWindowTitle( tr("About fceuX") );
+	setWindowTitle( tr("About " FCEUXK_NAME) );
 
 	resize( 512, 600 );
 
@@ -125,7 +126,7 @@ AboutWindow::AboutWindow(QWidget *parent)
 	//mainLayout->addLayout( hbox1 );
 
 	hbox1 = new QHBoxLayout();
-	lbl = new QLabel( tr(FCEU_VERSION_STRING) );
+	lbl = new QLabel( tr(FCEUXK_TITLE) );
 
 	hbox1->addWidget( lbl );
 	hbox1->setAlignment( Qt::AlignCenter );

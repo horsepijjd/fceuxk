@@ -27,6 +27,7 @@
 #include "../../state.h"
 #include "../../cheat.h" //adelikat: For FCEU_LoadGameCheats()
 #include "../../version.h"
+#include "../../fceuxk/version.h"
 #include "../../video.h" //adelikat: For ScreenshotAs Get/Set functions
 #include "../../debugsymboltable.h"
 #include "window.h"
@@ -195,7 +196,7 @@ string gettingstartedhelp = "Gettingstarted";//Getting Started
 //********************************************************************************
 void SetMainWindowText()
 {
-	string str = FCEU_NAME_AND_VERSION;
+	string str = FCEUXK_TITLE;
 	if (newppu)
 		str.append(" (New PPU)");
 	if (GameInfo)
@@ -1160,7 +1161,7 @@ bool ALoad(const char *nameo, char* innerFilename, bool silent)
 	}
 	else
 	{
-		SetWindowText(hAppWnd, FCEU_NAME_AND_VERSION);	//adelikat: If game fails to load while a previous one was open, the previous would have been closed, so reflect that in the window caption
+		SetWindowText(hAppWnd, FCEUXK_TITLE);	//adelikat: If game fails to load while a previous one was open, the previous would have been closed, so reflect that in the window caption
 		return false;
 	}
 	
@@ -2761,7 +2762,7 @@ int CreateMainWindow()
 	hAppWnd = CreateWindowEx(
 		0,
 		"FCEUXWindowClass",
-		FCEU_NAME_AND_VERSION,
+		FCEUXK_TITLE,
 		WS_OVERLAPPEDWINDOW | WS_CLIPSIBLINGS,  /* Style */
 		MainWindow_wndx,
 		MainWindow_wndy,

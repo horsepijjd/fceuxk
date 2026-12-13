@@ -42,6 +42,7 @@ extern "C" { FILE __iob_func[3] = { *stdin,*stdout,*stderr }; }
 #include <fstream>
 
 #include "../../version.h"
+#include "../../fceuxk/version.h"
 #include "../../types.h"
 #include "../../fceu.h"
 #include "../../ines.h"
@@ -495,7 +496,7 @@ const char *FCEUD_GetCompilerString()
 //Displays the about box
 void ShowAboutBox()
 {
-	MessageBox(hAppWnd, FCEUI_GetAboutString(), FCEU_NAME, MB_OK);
+	MessageBox(hAppWnd, FCEUI_GetAboutString(), FCEUXK_NAME, MB_OK);
 }
 
 //Exits FCE Ultra
