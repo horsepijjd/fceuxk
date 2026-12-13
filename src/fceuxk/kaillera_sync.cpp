@@ -176,7 +176,8 @@ std::vector<uint8_t> FK_KSync::BuildHello()
 	}
 	if (!battery.empty())
 	{
-		uLongf packedSize = compressBound((uLong)battery.size());
+		// compressBound() is missing from the old zlib bundled with the Win32 build.
+		uLongf packedSize = (uLongf)(battery.size() + battery.size() / 1000 + 64);
 		std::vector<uint8_t> packed(packedSize);
 		if (compress2(&packed[0], &packedSize, &battery[0], (uLong)battery.size(), 9) != Z_OK)
 			return std::vector<uint8_t>();

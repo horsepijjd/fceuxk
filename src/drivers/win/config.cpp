@@ -34,6 +34,7 @@
 
 #include "../../state.h"	//adelikat: For bool backupSavestates
 #include "fk_core.h"
+#include "fk_kaillera.h"
 
 
 extern CFGSTRUCT NetplayConfig[];
@@ -475,6 +476,7 @@ static CFGSTRUCT fceuconfig[] =
 	AC(movieRecordMode),
 
 	ADDCFGSTRUCT(fkCoreConfig), // FCEUXK core options (fk_core.cpp)
+	ADDCFGSTRUCT(fkKailleraConfig), // FCEUXK Kaillera options (fk_kaillera.cpp)
 
 	ENDCFGSTRUCT
 };

@@ -43,6 +43,7 @@ extern "C" { FILE __iob_func[3] = { *stdin,*stdout,*stderr }; }
 
 #include "../../version.h"
 #include "../../fceuxk/version.h"
+#include "fk_kaillera.h"
 #include "../../types.h"
 #include "../../fceu.h"
 #include "../../ines.h"
@@ -503,6 +504,9 @@ void ShowAboutBox()
 void DoFCEUExit()
 {
 	if(exiting)    //Eh, oops.  I'll need to try to fix this later.
+		return;
+	// FCEUXK: the Kaillera client window must close first; the exit continues afterwards.
+	if (FK_KailleraWinDeferExit())
 		return;
 
 	// If user was asked to save changes in TAS Editor and chose cancel, don't close FCEUX

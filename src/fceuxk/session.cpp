@@ -238,6 +238,7 @@ void FK_SessionEnd(void)
 	exchangerUser = NULL;
 	uiFilter = NULL;
 	uiFilterUser = NULL;
+	FK_SessionSetStateLoadHooks(NULL, NULL, NULL);
 	FK_ChatOnSessionChanged();
 }
 bool FK_SessionActive(void) { return session.kind != FK_SESSION_NONE; }
@@ -364,6 +365,16 @@ bool FK_SessionAllowsUI(int ui)
 		return true;
 	if (uiFilter)
 		return uiFilter(ui, uiFilterUser);
+	return FK_SessionDefaultAllowsUI(ui);
+}
+
+bool FK_SessionUiIsStateLoad(int ui)
+{
+	return ui == FCEUI_LOADSTATE || ui == FCEUI_QUICKLOAD;
+}
+
+bool FK_SessionDefaultAllowsUI(int ui)
+{
 	switch (ui)
 	{
 	case FCEUI_PLAYMOVIE:
@@ -386,6 +397,49 @@ bool FK_SessionAllowsUI(int ui)
 	default:
 		return true;
 	}
+}
+
+static FK_StateLoadBeforeFn stateLoadBefore = NULL;
+static FK_StateLoadAfterFn stateLoadAfter = NULL;
+static void *stateLoadUser = NULL;
+static bool stateLoadPending = false;
+
+void FK_SessionSetStateLoadHooks(FK_StateLoadBeforeFn before, FK_StateLoadAfterFn after, void *user)
+{
+	stateLoadBefore = before;
+	stateLoadAfter = after;
+	stateLoadUser = user;
+	stateLoadPending = false;
+}
+
+bool FK_SessionBeforeUserStateLoad(void)
+{
+	stateLoadPending = false;
+	if (session.kind == FK_SESSION_NONE || !stateLoadBefore)
+		return true;
+	if (!stateLoadBefore(stateLoadUser))
+		return false;
+	stateLoadPending = true;
+	return true;
+}
+
+void FK_SessionAfterUserStateLoad(bool ok)
+{
+	if (!stateLoadPending)
+		return;
+	stateLoadPending = false;
+	if (session.kind != FK_SESSION_NONE && stateLoadAfter)
+		stateLoadAfter(ok, stateLoadUser);
+}
+
+bool FK_SessionPowerCycle(void)
+{
+	if (session.kind == FK_SESSION_NONE || !GameInfo)
+		return false;
+	applyingSettings = true;
+	PowerNES();
+	applyingSettings = false;
+	return true;
 }
 
 bool FK_SaveBlocked(void)
