@@ -609,8 +609,7 @@ void HandleEvent(const Event &e)
 		Notify(FK_NET_EVENT_LOBBY, std::string());
 		break;
 	case EventType::LobbyChat:
-		if (GameInfo)
-			FK_ChatSystem(e.text.c_str());
+		FK_ChatLobby(e.text.c_str());
 		Notify(FK_NET_EVENT_CHAT, e.text);
 		break;
 	case EventType::TrustPrompt:
@@ -622,6 +621,7 @@ void HandleEvent(const Event &e)
 		break;
 	case EventType::CertificateFallback:
 		TestLog("CERTFALLBACK %s\n", e.text.c_str());
+		FK_ChatLog(FK_CHAT_LINE_SYSTEM, e.text.c_str());
 		Notify(FK_NET_EVENT_STATUS, e.text);
 		break;
 	case EventType::Started:
@@ -809,6 +809,14 @@ bool FK_NetBegin(const FK_NetOptions &options, std::string &error)
 			g.scanDone = true;
 		}
 	}
+	{
+		char text[320];
+		if (options.host)
+			snprintf(text, sizeof(text), "Netplay: hosting on port %u.", (unsigned)g.session->GetLobby().port);
+		else
+			snprintf(text, sizeof(text), "Netplay: joining %.255s.", options.address.c_str());
+		FK_ChatLog(FK_CHAT_LINE_SYSTEM, text);
+	}
 	TestLog("BEGIN %s nick=%s\n", options.host ? "host" : (options.spectate ? "spectator" : "guest"), s.nick.c_str());
 	Notify(FK_NET_EVENT_LOBBY, std::string());
 	return true;
@@ -841,6 +849,8 @@ void FK_NetEnd(const char *reason)
 	Bytes().swap(g.userLoadBefore);
 	if (wasGame || GameInfo)
 		FK_ChatSystem(("Netplay: " + why).c_str());
+	else
+		FK_ChatLog(FK_CHAT_LINE_SYSTEM, ("Netplay: " + why).c_str());
 	TestOnEnded(why);
 	ending = false;
 	Notify(FK_NET_EVENT_ENDED, why);
@@ -900,6 +910,29 @@ void FK_NetSendChat(const std::string &text)
 		FK_ChatSubmit(text.c_str());
 	else
 		g.session->SendChat(text);
+}
+
+bool FK_NetChatWindowCanSend(void)
+{
+	if (g.stage != kIdle)
+	{
+		// Players chat in the lobby and in the game; spectators read.
+		const LobbyInfo lobby = g.session ? g.session->GetLobby() : LobbyInfo();
+		return g.session && lobby.selfSlot >= 0 && lobby.selfSlot < kMaxPlayers;
+	}
+	return FK_ChatAvailable();
+}
+
+bool FK_NetChatWindowSend(const std::string &text)
+{
+	if (text.find_first_not_of(' ') == std::string::npos || !FK_NetChatWindowCanSend())
+		return false;
+	if (g.stage != kIdle)
+	{
+		FK_NetSendChat(text);
+		return true;
+	}
+	return FK_ChatSubmit(text.c_str());
 }
 
 std::string FK_NetStatusText(void)

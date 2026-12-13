@@ -31,7 +31,7 @@ BEGIN
     PUSHBUTTON      "&Apply", IDC_FK_MB_APPLY, 243, 129, 50, 14
 END
 
-IDD_FK_AUTO_MOVIES DIALOGEX 0, 0, 300, 170
+IDD_FK_AUTO_MOVIES DIALOGEX 0, 0, 300, 183
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Automatic Movies and Chat"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
@@ -42,10 +42,11 @@ BEGIN
     AUTOCHECKBOX    "During &Kaillera games", IDC_FK_AM_KAILLERA, 15, 46, 270, 10
     AUTOCHECKBOX    "&Record chat in movies (as subtitles)", IDC_FK_AM_CHAT, 7, 70, 286, 10
     AUTOCHECKBOX    "&Show live chat on screen", IDC_FK_AM_SHOW_CHAT, 7, 83, 286, 10
-    LTEXT           "", IDC_FK_AM_FOLDER, 7, 98, 286, 18
-    LTEXT           "ROM &folder (Kaillera game list, netplay; empty = ROMs directory):", IDC_STATIC, 7, 118, 286, 8
-    EDITTEXT        IDC_FK_AM_ROMDIR, 7, 129, 232, 12, ES_AUTOHSCROLL
-    PUSHBUTTON      "&Browse...", IDC_FK_AM_ROMDIR_BROWSE, 243, 128, 50, 14
-    DEFPUSHBUTTON   "OK", IDOK, 187, 149, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 243, 149, 50, 14
+    AUTOCHECKBOX    "Open the chat &window automatically during netplay", IDC_FK_AM_CHAT_WINDOW, 7, 96, 286, 10
+    LTEXT           "", IDC_FK_AM_FOLDER, 7, 111, 286, 18
+    LTEXT           "ROM &folder (Kaillera game list, netplay; empty = ROMs directory):", IDC_STATIC, 7, 131, 286, 8
+    EDITTEXT        IDC_FK_AM_ROMDIR, 7, 142, 232, 12, ES_AUTOHSCROLL
+    PUSHBUTTON      "&Browse...", IDC_FK_AM_ROMDIR_BROWSE, 243, 141, 50, 14
+    DEFPUSHBUTTON   "OK", IDOK, 187, 162, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 243, 162, 50, 14
 END

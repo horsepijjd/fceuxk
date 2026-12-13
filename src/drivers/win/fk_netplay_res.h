@@ -31,9 +31,7 @@
 #define IDC_FKN_NAME3                   46723
 #define IDC_FKN_NAME4                   46724
 #define IDC_FKN_STATUS                  46725
-#define IDC_FKN_CHAT_LOG                46726
-#define IDC_FKN_CHAT_INPUT              46727
-#define IDC_FKN_CHAT_SEND               46728
+// 46726-46728: chat controls of earlier builds; chat is in the Chat window (fk_chatui_res.h).
 #define IDC_FKN_OPEN_SECURITY           46729
 #define IDC_FKN_OPEN_DIRECTORY          46730
 #define IDC_FKN_CONNECT                 46731

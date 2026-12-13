@@ -2187,5 +2187,17 @@
     <ResourceCompile Include="..\src\drivers\win\fk_netplay.rc">
       <Filter>fceuxk</Filter>
     </ResourceCompile>
+    <ClCompile Include="..\src\drivers\win\fk_chatui.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClInclude Include="..\src\drivers\win\fk_chatui.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\win\fk_chatui_res.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ResourceCompile Include="..\src\drivers\win\fk_chatui.rc">
+      <Filter>fceuxk</Filter>
+    </ResourceCompile>
   </ItemGroup>
 </Project>

@@ -1,5 +1,5 @@
 // FCEUXK Win32 glue for the core stream: chat prompt keyboard input, Netplay menu commands
-// (Send Chat, Matterbridge..., Automatic Movies and Chat...) and the core options in fceux.cfg.
+// (Send Chat, Chat Window, Matterbridge..., Automatic Movies and Chat...) and the core options in fceux.cfg.
 // Copyright (C) 2026 FCEUXK contributors. GPL-2.0-or-later (see COPYING).
 
 #ifndef FK_CORE_WIN_H

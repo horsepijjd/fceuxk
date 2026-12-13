@@ -2555,6 +2555,7 @@ BEGIN
         MENUITEM "&Disconnect",                 ID_FK_DISCONNECT
         MENUITEM SEPARATOR
         MENUITEM "Send &Chat",                  ID_FK_SEND_CHAT
+        MENUITEM "C&hat Window...",             ID_FK_CHAT_WINDOW
         MENUITEM "&Matterbridge...",            ID_FK_MATTERBRIDGE
         MENUITEM "&Automatic Movies and Chat...", ID_FK_AUTO_MOVIES
     END

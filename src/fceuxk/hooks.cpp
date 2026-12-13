@@ -48,6 +48,11 @@ void FK_HookMoviePlaybackStarted(void)
 	FK_SessionOnMoviePlaybackStarted();
 }
 
+void FK_HookMovieSubtitle(const char *text)
+{
+	FK_ChatLog(FK_CHAT_LINE_MOVIE, text);   // recorded chat, for the Chat window
+}
+
 void FK_HookPoll(void)
 {
 	FK_MatterbridgeUpdate();

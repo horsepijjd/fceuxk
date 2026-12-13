@@ -2079,7 +2079,11 @@ void ProcessSubtitles(void)
 	for(uint32 i=0;i<currMovieData.subtitles.size();i++)
 	{
 		if (currFrameCounter == subtitleFrames[i])
+		{
 			FCEU_DisplaySubtitles("%s",subtitleMessages[i].c_str());
+			if (movieMode == MOVIEMODE_PLAY)
+				FK_HookMovieSubtitle(subtitleMessages[i].c_str()); // FCEUXK: Chat window transcript
+		}
 	}
 }
 

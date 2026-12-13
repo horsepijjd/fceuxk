@@ -429,6 +429,10 @@ xcopy /y /d "$(ProjectDir)\..\kaillera\x64\kailleraclient.dll" "$(OutDir)"</Comm
     <ClInclude Include="..\src\drivers\win\fk_netplay.h" />
     <ClInclude Include="..\src\drivers\win\fk_netplay_res.h" />
     <ResourceCompile Include="..\src\drivers\win\fk_netplay.rc" />
+    <ClCompile Include="..\src\drivers\win\fk_chatui.cpp" />
+    <ClInclude Include="..\src\drivers\win\fk_chatui.h" />
+    <ClInclude Include="..\src\drivers\win\fk_chatui_res.h" />
+    <ResourceCompile Include="..\src\drivers\win\fk_chatui.rc" />
   </ItemGroup>
   <Target Name="FceuxkCheckWolfSsl" BeforeTargets="ClCompile">
     <Error Condition="!Exists('$(FceuxkWolfSslDir)wolfssl.lib')" Text="wolfSSL for $(Platform) $(FceuxkWolfSslConfiguration) is missing ($(FceuxkWolfSslDir)wolfssl.lib). Run: git submodule update --init third_party/wolfssl, then powershell -File scripts\build-wolfssl.ps1 -Platform $(Platform) -Configuration $(FceuxkWolfSslConfiguration)" />

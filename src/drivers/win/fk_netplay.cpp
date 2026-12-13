@@ -1,6 +1,6 @@
 // FCEUXK Win32 native netplay: Network Play (FCEUX's NETMOO dialog, reworked for the FCEUXK
 // protocol), Netplay Encryption, Advanced Encryption and Waiting Games, options in fceux.cfg,
-// and the main-loop glue for src/fceuxk/netglue.h.
+// and the main-loop glue for src/fceuxk/netglue.h. Chat is in the Chat window (fk_chatui.cpp).
 // Copyright (C) 2026 FCEUXK contributors. GPL-2.0-or-later (see COPYING); GPL-3.0-or-later when
 // linked with wolfSSL. Dialog design ported from VirtuaNES-K's KDialogs.cpp by the same author.
 
@@ -9,6 +9,7 @@
 #include "window.h"
 #include "fk_netplay.h"
 #include "fk_netplay_res.h"
+#include "fk_chatui.h"
 #include "fceuxk_resource.h"
 #include "../../fceu.h"
 #include "../../fceuxk/netglue.h"
@@ -238,23 +239,6 @@ static void UpdateSecurity(void);
 static void UpdateAdvanced(void);
 static void UpdateDirectory(void);
 
-static void AppendChat(const std::string &line)
-{
-	if (!netwin)
-		return;
-	HWND log = GetDlgItem(netwin, IDC_FKN_CHAT_LOG);
-	int len = GetWindowTextLengthW(log);
-	if (len > 24000)
-	{
-		SendMessageW(log, EM_SETSEL, 0, 8000);
-		SendMessageW(log, EM_REPLACESEL, FALSE, (LPARAM)L"");
-		len = GetWindowTextLengthW(log);
-	}
-	const std::wstring w = (len ? L"\r\n" : L"") + Wide(line);
-	SendMessageW(log, EM_SETSEL, len, len);
-	SendMessageW(log, EM_REPLACESEL, FALSE, (LPARAM)w.c_str());
-	SendMessageW(log, EM_SCROLLCARET, 0, 0);
-}
 
 static void SetStatus(const std::string &text)
 {
@@ -276,10 +260,8 @@ static void Listener(FK_NetEventKind kind, const std::string &text, void *)
 	case FK_NET_EVENT_LOBBY:
 		break;
 	case FK_NET_EVENT_CHAT:
-		AppendChat(text);
-		break;
+		break;   // the Chat window shows the core transcript (fk_chatui.cpp)
 	case FK_NET_EVENT_STATUS:
-		AppendChat("* " + text);
 		SetStatus(text);
 		break;
 	case FK_NET_EVENT_TRUST:
@@ -301,7 +283,6 @@ static void Listener(FK_NetEventKind kind, const std::string &text, void *)
 		// A peer that stops in the background would stall everyone.
 		bgRunForced = !(eoptions & EO_BGRUN);
 		eoptions |= EO_BGRUN;
-		AppendChat("* The game started.");
 		if (netwin && GetForegroundWindow() == netwin)
 			SetForegroundWindow(hAppWnd);
 		break;
@@ -309,7 +290,6 @@ static void Listener(FK_NetEventKind kind, const std::string &text, void *)
 		if (bgRunForced)
 			eoptions &= ~EO_BGRUN;
 		bgRunForced = false;
-		AppendChat("* " + text);
 		SetStatus(text);
 		break;
 	}
@@ -356,7 +336,6 @@ static void InitNetwin(HWND dlg)
 	Item(dlg, IDC_FKN_NICK, EM_SETLIMITTEXT, kNickLimit, 0);
 	Item(dlg, IDC_FKN_ADDRESS, EM_SETLIMITTEXT, 255, 0);
 	Item(dlg, IDC_FKN_PORT, EM_SETLIMITTEXT, 5, 0);
-	Item(dlg, IDC_FKN_CHAT_INPUT, EM_SETLIMITTEXT, kChatLimit, 0);
 	SetDlgItemInt(dlg, IDC_FKN_PORT, Clamp(fkNetPort, 1024, 65535), FALSE);
 	SetText(dlg, IDC_FKN_ADDRESS, Cfg(fkNetAddress));
 	std::string nick = FK_GetNetplayNickname();
@@ -524,9 +503,6 @@ static void UpdateNetwin(void)
 		SetText(dlg, IDC_FKN_CONNECT, "Connect");
 	Enable(dlg, IDC_FKN_CONNECT, idle || (lobby.host && !starting && lobby.canStart));
 	SetText(dlg, IDC_FKN_CANCEL, idle ? "Close" : "Disconnect");
-	const bool canChat = active && lobby.selfSlot >= 0 && lobby.selfSlot < kMaxPlayers;
-	Enable(dlg, IDC_FKN_CHAT_INPUT, canChat);
-	Enable(dlg, IDC_FKN_CHAT_SEND, canChat);
 	if (active)
 		SetStatus(FK_NetStatusText());
 }
@@ -556,20 +532,10 @@ static void Connect(HWND dlg)
 		SetStatus(error);
 		return;
 	}
-	SetText(dlg, IDC_FKN_CHAT_LOG, "");
-	AppendChat(options.host ? "* Hosting." : "* Joining " + options.address + ".");
 	SetTimer(dlg, kTimer, 250, NULL);
 	UpdateNetwin();
 }
 
-static void SendChatLine(HWND dlg)
-{
-	const std::string text = GetText(dlg, IDC_FKN_CHAT_INPUT);
-	if (text.find_first_not_of(' ') == std::string::npos)
-		return;
-	FK_NetSendChat(text);
-	SetText(dlg, IDC_FKN_CHAT_INPUT, "");
-}
 
 static void ShowChild(HWND &win, int id, DLGPROC proc);
 static INT_PTR CALLBACK SecurityProc(HWND, UINT, WPARAM, LPARAM);
@@ -609,13 +575,7 @@ static INT_PTR CALLBACK NetProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM)
 		{
 		case IDC_FKN_CONNECT:
 		case IDOK:
-			if (GetFocus() == GetDlgItem(dlg, IDC_FKN_CHAT_INPUT))
-				SendChatLine(dlg);
-			else
-				Connect(dlg);
-			return TRUE;
-		case IDC_FKN_CHAT_SEND:
-			SendChatLine(dlg);
+			Connect(dlg);
 			return TRUE;
 		case IDCANCEL:
 			ShowWindow(dlg, SW_HIDE);
@@ -1124,13 +1084,14 @@ bool FK_NetWinDialogMessage(MSG *msg)
 		if (wins[i] && (msg->hwnd == wins[i] || IsChild(wins[i], msg->hwnd)) && IsDialogMessage(wins[i], msg))
 			return true;
 	}
-	return false;
+	return FK_ChatWinDialogMessage(msg);
 }
 
 void FK_NetWinPoll(void)
 {
 	InitGlue();
 	FK_NetPoll();
+	FK_ChatWinPoll();
 }
 
 void FK_NetWinStalled(void)

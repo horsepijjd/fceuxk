@@ -4,6 +4,7 @@
 //
 //   46000-46099  Netplay menu and shared commands (this file)
 //   46100-46399  Session, chat, Matterbridge and automatic movie dialogs
+//                (46150-46159 Chat window, fk_chatui_res.h)
 //   46400-46499  Advanced AVI options
 //   46500-46699  Kaillera
 //   46700-47499  Native netplay, encryption and waiting games dialogs
@@ -19,6 +20,7 @@
 #define ID_FK_MATTERBRIDGE              46007
 #define ID_FK_AUTO_MOVIES               46008
 #define ID_FK_DISCONNECT                46009
+#define ID_FK_CHAT_WINDOW               46010
 #define ID_FK_AVI_ADVANCED              46020
 
 #endif
