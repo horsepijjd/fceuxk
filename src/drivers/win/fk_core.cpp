@@ -11,6 +11,7 @@
 #include "fk_core_res.h"
 #include "fk_netplay.h"
 #include "fk_kaillera.h"
+#include "fk_chatui.h"
 #include "fceuxk_resource.h"
 #include "../../input.h"
 #include "../../fceuxk/romdb.h"
@@ -50,6 +51,7 @@ static int fkAutoMovieNative = 1;
 static int fkAutoMovieKaillera = 1;
 static int fkRecordChat = 1;
 static int fkShowChat = 1;
+static int fkChatWindow = 1;             // open the Chat window when a native netplay session starts
 static int fkMatterbridgeEnabled = 0;    // saved only when no token is needed (tokens stay in memory)
 static char *fkMatterbridgeUrl = NULL;
 static char *fkMatterbridgeGateway = NULL;
@@ -61,6 +63,7 @@ CFGSTRUCT fkCoreConfig[] = {
 	AC(fkAutoMovieKaillera),
 	AC(fkRecordChat),
 	AC(fkShowChat),
+	AC(fkChatWindow),
 	AC(fkMatterbridgeEnabled),
 	ACS(fkMatterbridgeUrl),
 	ACS(fkMatterbridgeGateway),
@@ -118,6 +121,7 @@ void FK_CoreWinAfterConfigLoad(void)
 	FK_AutoMovieSetEnabled(FK_AUTOMOVIE_KAILLERA, fkAutoMovieKaillera != 0);
 	FK_ChatSetRecordToMovie(fkRecordChat != 0);
 	FK_ChatSetShowOnScreen(fkShowChat != 0);
+	FK_ChatSetAutoOpenWindow(fkChatWindow != 0);
 	FK_ChatSetHotkeyHandler(ChatHotkey, NULL);
 
 	FK_MatterbridgeConfig mb;
@@ -147,6 +151,7 @@ void FK_CoreWinBeforeConfigSave(void)
 	fkAutoMovieKaillera = FK_AutoMovieGetEnabled(FK_AUTOMOVIE_KAILLERA);
 	fkRecordChat = FK_ChatGetRecordToMovie();
 	fkShowChat = FK_ChatGetShowOnScreen();
+	fkChatWindow = FK_ChatGetAutoOpenWindow();
 	const FK_MatterbridgeConfig mb = FK_MatterbridgeGetConfig();
 	SetConfigString(fkMatterbridgeUrl, mb.url);
 	SetConfigString(fkMatterbridgeGateway, mb.gateway);
@@ -412,6 +417,7 @@ static INT_PTR CALLBACK AutoMoviesProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM
 		CheckDlgButton(dlg, IDC_FK_AM_KAILLERA, FK_AutoMovieGetEnabled(FK_AUTOMOVIE_KAILLERA) ? BST_CHECKED : BST_UNCHECKED);
 		CheckDlgButton(dlg, IDC_FK_AM_CHAT, FK_ChatGetRecordToMovie() ? BST_CHECKED : BST_UNCHECKED);
 		CheckDlgButton(dlg, IDC_FK_AM_SHOW_CHAT, FK_ChatGetShowOnScreen() ? BST_CHECKED : BST_UNCHECKED);
+		CheckDlgButton(dlg, IDC_FK_AM_CHAT_WINDOW, FK_ChatGetAutoOpenWindow() ? BST_CHECKED : BST_UNCHECKED);
 		SetDlgTextUtf8(dlg, IDC_FK_AM_ROMDIR, ConfigString(fkRomFolder));
 		SetDlgTextUtf8(dlg, IDC_FK_AM_FOLDER, "Movies are saved in: " + AcpToUtf8(FCEU_GetPath(FCEUMKF_MOVIE)));
 		return TRUE;
@@ -427,6 +433,7 @@ static INT_PTR CALLBACK AutoMoviesProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM
 			FK_AutoMovieSetEnabled(FK_AUTOMOVIE_KAILLERA, IsDlgButtonChecked(dlg, IDC_FK_AM_KAILLERA) == BST_CHECKED);
 			FK_ChatSetRecordToMovie(IsDlgButtonChecked(dlg, IDC_FK_AM_CHAT) == BST_CHECKED);
 			FK_ChatSetShowOnScreen(IsDlgButtonChecked(dlg, IDC_FK_AM_SHOW_CHAT) == BST_CHECKED);
+			FK_ChatSetAutoOpenWindow(IsDlgButtonChecked(dlg, IDC_FK_AM_CHAT_WINDOW) == BST_CHECKED);
 			SetConfigString(fkRomFolder, GetDlgTextUtf8(dlg, IDC_FK_AM_ROMDIR));
 			ApplyRomFolder();
 			EndDialog(dlg, IDOK);
@@ -447,6 +454,9 @@ bool FK_CoreWinCommand(HWND hWnd, WORD id)
 	case ID_FK_SEND_CHAT:
 		swallowScan = 0;
 		FK_ChatPromptOpen();
+		return true;
+	case ID_FK_CHAT_WINDOW:
+		FK_ChatWinShow(true);
 		return true;
 	case ID_FK_MATTERBRIDGE:
 		DialogBox(fceu_hInstance, MAKEINTRESOURCE(IDD_FK_MATTERBRIDGE), hWnd, MatterbridgeProc);

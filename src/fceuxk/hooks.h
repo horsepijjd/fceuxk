@@ -10,6 +10,7 @@ void FK_HookGameLoaded(void);            // FCEUI_LoadGameVirtual, after a succe
 void FK_HookGameClosing(void);           // FCEU_CloseGame, before the cartridge is closed
 void FK_HookGameClosed(void);            // FCEU_CloseGame, after the cartridge was closed
 void FK_HookMoviePlaybackStarted(void);  // FCEUI_LoadMovie, playback started
+void FK_HookMovieSubtitle(const char *text); // ProcessSubtitles: a subtitle appears during playback
 void FK_HookPoll(void);                  // every FCEUI_Emulate call, paused or not
 void FK_HookDraw(uint8_t *XBuf);         // FCEU_PutImage overlay (after AVI capture unless HUD recording)
 void FK_HookShutdown(void);              // FCEUI_Kill

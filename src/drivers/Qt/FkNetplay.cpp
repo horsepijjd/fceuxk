@@ -11,6 +11,7 @@
 
 #include "Qt/FkNetplay.h"
 #include "Qt/FkNetplayDialog.h"
+#include "Qt/FkChatWindow.h"
 #include "Qt/FkCore.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/fceuWrapper.h"
@@ -355,6 +356,7 @@ void FkQtNetEmuPoll(void)
 	FK_NetPoll();
 	netActive = FK_NetActive();
 	FkQtNetUpdateSnapshot(false);
+	FkQtChatWindowEmuPoll();
 }
 
 bool FkQtNetInGame(void)

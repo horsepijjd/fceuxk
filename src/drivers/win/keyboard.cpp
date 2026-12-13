@@ -23,6 +23,7 @@
 
 #include "input.h"
 #include "keyboard.h"
+#include "fk_chatui.h"
 
 static HRESULT  ddrval; //mbg merge 7/17/06 made static
 static int background = 0;
@@ -65,6 +66,8 @@ void KeyboardUpdateState(void)
 		IDirectInputDevice7_Acquire(lpdid);
 		break;
 	}
+	if (FK_ChatWinHasKeyboard())
+		memset(tk,0,256); // FCEUXK: typing in the Chat window, even with background input on
 
 	//process keys
 	extern int soundoptions;

@@ -15,8 +15,10 @@
 #include "../movie.h"
 #include "../input.h"
 
+#include <atomic>
 #include <chrono>
 #include <deque>
+#include <mutex>
 #include <stdio.h>
 #include <string.h>
 #include <vector>
@@ -56,6 +58,12 @@ std::string promptText;
 unsigned drawTick = 0;
 bool moviePending = false;
 std::chrono::steady_clock::time_point lastChat;
+
+// Transcript for the Chat window (any thread).
+std::atomic<bool> autoOpenWindow(true);
+std::mutex historyLock;
+std::deque<FK_ChatHistoryLine> history;
+std::atomic<uint64_t> historySeq(0);
 
 // Control characters become spaces; the text is cut to limit bytes without splitting UTF-8.
 std::string Clean(const char *text, size_t limit)
@@ -160,6 +168,41 @@ void Record(const std::string &line)
 	lastChat = std::chrono::steady_clock::now();
 }
 }
+void FK_ChatLog(FK_ChatLineKind kind, const char *text)
+{
+	FK_ChatHistoryLine line;
+	line.kind = kind;
+	line.text = Clean(text, 512);
+	if (!HasContent(line.text))
+		return;
+	std::lock_guard<std::mutex> lock(historyLock);
+	line.seq = historySeq.load() + 1;
+	history.push_back(line);
+	while (history.size() > FK_CHAT_HISTORY_MAX)
+		history.pop_front();
+	historySeq.store(line.seq);   // after the line is in place: readers that see the number find it
+}
+
+uint64_t FK_ChatHistoryChangeCount(void)
+{
+	return historySeq.load();
+}
+
+void FK_ChatHistoryRead(uint64_t after, std::vector<FK_ChatHistoryLine> &out)
+{
+	std::lock_guard<std::mutex> lock(historyLock);
+	if (history.empty() || history.back().seq <= after)
+		return;
+	size_t i = 0;
+	if (history.front().seq <= after)
+		i = (size_t)(after - history.front().seq + 1);   // numbers are consecutive
+	for (; i < history.size(); i++)
+		out.push_back(history[i]);
+}
+
+void FK_ChatSetAutoOpenWindow(bool open) { autoOpenWindow = open; }
+bool FK_ChatGetAutoOpenWindow(void) { return autoOpenWindow; }
+
 void FK_ChatSetShowOnScreen(bool show) { showOnScreen = show; }
 bool FK_ChatGetShowOnScreen(void) { return showOnScreen; }
 void FK_ChatSetRecordToMovie(bool record) { recordToMovie = record; }
@@ -210,6 +253,7 @@ void FK_ChatReceive(int player, const char *name, const char *message)
 	const std::string line = who.empty() ? text : who + ": " + text;
 	if (showOnScreen)
 		Show(line);
+	FK_ChatLog(FK_CHAT_LINE_CHAT, line.c_str());
 	Record(line);
 	// Lines that came from Matterbridge (forwarded by the host) are not sent back to it.
 	if (FK_MatterbridgeEnabled(FK_MATTERBRIDGE_HOST) && who.compare(0, strlen(FK_MATTERBRIDGE_PREFIX), FK_MATTERBRIDGE_PREFIX) != 0)
@@ -220,7 +264,20 @@ void FK_ChatSystem(const char *message)
 {
 	const std::string text = Clean(message, 512);
 	if (HasContent(text))
+	{
 		Show(text);
+		FK_ChatLog(FK_CHAT_LINE_SYSTEM, text.c_str());
+	}
+}
+
+void FK_ChatLobby(const char *line)
+{
+	const std::string text = Clean(line, 512);
+	if (!HasContent(text))
+		return;
+	if (GameInfo)
+		Show(text);
+	FK_ChatLog(FK_CHAT_LINE_CHAT, text.c_str());
 }
 
 bool FK_ChatAvailable(void)
@@ -252,6 +309,7 @@ bool FK_ChatSubmit(const char *message)
 		const std::string line = name + ": " + text;
 		if (showOnScreen)
 			Show(line);   // local echo
+		FK_ChatLog(FK_CHAT_LINE_CHAT, line.c_str());
 		Record(line);
 		if (FK_MatterbridgeEnabled(FK_MATTERBRIDGE_HOST))
 			FK_MatterbridgeSend(FK_MATTERBRIDGE_HOST, name.c_str(), text.c_str());
@@ -270,6 +328,8 @@ bool FK_ChatSubmit(const char *message)
 	}
 	if (used && showOnScreen)
 		Show(text);
+	if (used)
+		FK_ChatLog(FK_CHAT_LINE_CHAT, text.c_str());
 	else
 		FK_ChatSystem("Chat needs an online game, a movie recording or Matterbridge.");
 	return used;
@@ -483,6 +543,7 @@ void FK_ChatPoll(void)
 		}
 		if (showOnScreen)
 			Show(line);
+		FK_ChatLog(FK_CHAT_LINE_CHAT, line.c_str());
 		Record(line);
 		if (mode == FK_MATTERBRIDGE_HOST && sender)
 		{

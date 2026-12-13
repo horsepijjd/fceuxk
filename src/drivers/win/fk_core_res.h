@@ -24,5 +24,8 @@
 #define IDC_FK_AM_FOLDER                46136
 #define IDC_FK_AM_ROMDIR                46137
 #define IDC_FK_AM_ROMDIR_BROWSE         46138
+#define IDC_FK_AM_CHAT_WINDOW           46139
+
+// 46150-46159: Chat window (fk_chatui_res.h)
 
 #endif

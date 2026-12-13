@@ -202,8 +202,11 @@ function Stop-FkPeer($peer, [int]$ms = 15000) {	$p = $peer.Process
 # ---- Win32 netplay dialogs -----------------------------------------------------------------------
 $script:ID_FK_NETPLAY = 46001; $script:ID_FK_WAITING_GAMES = 46003; $script:ID_FK_ENCRYPTION = 46004
 $script:ID_FK_SEND_CHAT = 46006; $script:ID_FK_MATTERBRIDGE = 46007; $script:ID_FK_DISCONNECT = 46009
+$script:ID_FK_CHAT_WINDOW = 46010
+# Chat window (title "Chat"): transcript, input line, Send.
+$script:IDC_FKCHAT = @{ Log = 46151; Input = 46152; Send = 46153 }
 $script:IDC_FKN = @{ Host = 46700; Join = 46701; Spectate = 46702; LateJoin = 46703; Rollback = 46704; Port = 46705
-	Address = 46707; Nick = 46708; Protocol = 46711; Status = 46725; ChatLog = 46726; ChatInput = 46727; ChatSend = 46728
+	Address = 46707; Nick = 46708; Protocol = 46711; Status = 46725
 	OpenDirectory = 46730; Connect = 46731; Cancel = 46732; Encryption = 46741; Force = 46742; Fingerprint = 46743
 	Connections = 46744; OpenAdvanced = 46745; SecurityNote = 46746; Certificate = 46779; CertStatus = 46780
 	CertFallback = 46781; Directory = 46801; DirectoryTls = 46802; Refresh = 46803; ListGame = 46804; Games = 46805

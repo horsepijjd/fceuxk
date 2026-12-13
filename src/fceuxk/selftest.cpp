@@ -300,6 +300,7 @@ void TestChatMovie()
 	const std::string path = FK_AutoMovieCurrentPath();
 	Log("  movie: %s\n", path.c_str());
 	Check(FK_ChatAvailable(), "chat available while recording");
+	const uint64_t transcriptStart = FK_ChatHistoryChangeCount();
 
 	RunFrames(10);
 	Check(FK_ChatPromptOpen() && FK_ChatPromptActive(), "chat prompt opens");
@@ -327,6 +328,24 @@ void TestChatMovie()
 	Check(Contains(text, want1) && Contains(text, want2), "chat lines written to the fm2 while recording");
 	Check(Contains(text, "comment author Tester\n"), "offline movie author is the local nickname");
 
+	// The Chat window transcript: numbered lines, kinds, cleaned text, reads after a number.
+	FK_ChatSystem("system\tline");
+	std::vector<FK_ChatHistoryLine> transcript;
+	FK_ChatHistoryRead(transcriptStart, transcript);
+	Check(transcript.size() == 3 && transcript[0].kind == FK_CHAT_LINE_CHAT && transcript[0].text == "hello world" &&
+		transcript[1].text == "Bob: hi there second line" && transcript[2].kind == FK_CHAT_LINE_SYSTEM &&
+		transcript[2].text == "system line" && transcript[0].seq == transcriptStart + 1 && transcript[2].seq == transcriptStart + 3 &&
+		FK_ChatHistoryChangeCount() == transcriptStart + 3, "transcript has the offline, received and system lines in order");
+	transcript.clear();
+	FK_ChatHistoryRead(transcriptStart + 2, transcript);
+	Check(transcript.size() == 1 && transcript[0].seq == transcriptStart + 3, "transcript reads only lines after a number");
+	for (int i = 0; i < FK_CHAT_HISTORY_MAX + 5; i++)
+		FK_ChatLog(FK_CHAT_LINE_SYSTEM, "filler");
+	transcript.clear();
+	FK_ChatHistoryRead(0, transcript);
+	Check(transcript.size() == FK_CHAT_HISTORY_MAX && transcript.back().seq == FK_ChatHistoryChangeCount() &&
+		transcript.front().seq == FK_ChatHistoryChangeCount() - FK_CHAT_HISTORY_MAX + 1, "transcript keeps the newest lines");
+
 	RunFrames(5);
 	FK_ChatSubmit("debounced line");
 	std::this_thread::sleep_for(std::chrono::milliseconds(2300));
@@ -351,6 +370,10 @@ void TestChatMovie()
 	while (currFrameCounter < frame1 + 1 && FCEUMOV_Mode(MOVIEMODE_PLAY))
 		RunFrames(1);
 	Check(!strcmp(subtitleMessage.errmsg, "hello world"), "subtitle shown during playback at its frame");
+	transcript.clear();
+	FK_ChatHistoryRead(FK_ChatHistoryChangeCount() - 1, transcript);
+	Check(transcript.size() == 1 && transcript[0].kind == FK_CHAT_LINE_MOVIE && transcript[0].text == "hello world",
+		"played subtitle appears in the transcript");
 	RunFrames(recorded);
 	Check(FCEUMOV_Mode(MOVIEMODE_FINISHED | MOVIEMODE_INACTIVE), "movie played to the end");
 	Check(FK_SaveBlocked(), "saves blocked after a movie was played");

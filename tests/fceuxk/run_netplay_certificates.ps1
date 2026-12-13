@@ -120,8 +120,9 @@ foreach ($s in $scenarios) {
 	if ($s -eq 'fallback') {
 		$hl = Read-FkLog $h.Log
 		Check ($hl.Fallback.Count -eq 1 -and ($hl.Info -match 'custom-failed=1').Count -gt 0) "host fell back to a generated certificate ($($hl.Fallback -join '; '))"
-		$log = Get-FkText $net $IDC_FKN.ChatLog
-		Check ($log -match 'generated') "the Network Play window tells the user ($(($log -split "`r`n") -match 'generated' | Select-Object -First 1))"
+		$chat = Get-FkWindow $h.Process 'Chat'
+		$log = if ($chat -ne [IntPtr]::Zero) { Get-FkText $chat $IDC_FKCHAT.Log } else { '' }
+		Check ($log -match 'generated') "the Chat window tells the user ($(($log -split "`r`n") -match 'generated' | Select-Object -First 1))"
 		Check ($hostFp -and $hostFp -ne $certs.LeafFingerprint) "the host uses a generated certificate ($hostFp)"
 		$g = Start-Guest $s 'Bob' $port
 		Wait-Exit @($h, $g)

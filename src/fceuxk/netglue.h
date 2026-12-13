@@ -96,6 +96,13 @@ fceuxk::net::LobbyInfo FK_NetLobby(void);
 bool FK_NetStartGame(std::string &error);
 // Chat from the netplay window: lobby chat before the game, FK_ChatSubmit during it.
 void FK_NetSendChat(const std::string &text);
+// Chat window (drivers): true if a line typed there can be sent now. Native netplay: players in the
+// lobby or game (not spectators). Otherwise as FK_ChatAvailable (Kaillera game, movie recording,
+// offline Matterbridge).
+bool FK_NetChatWindowCanSend(void);
+// Sends a line typed in the Chat window: FK_NetSendChat during native netplay, else FK_ChatSubmit.
+// False if it could not be sent.
+bool FK_NetChatWindowSend(const std::string &text);
 // One line describing the current state ("Waiting for players...", "Running as P2", ...).
 std::string FK_NetStatusText(void);
 

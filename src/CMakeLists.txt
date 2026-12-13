@@ -795,6 +795,7 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkKaillera.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkNetplay.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkNetplayDialog.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkChatWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRecord.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRiffViewer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/avi/avi-utils.cpp
