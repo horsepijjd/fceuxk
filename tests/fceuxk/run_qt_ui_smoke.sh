@@ -32,7 +32,9 @@ stop() {
 	kill -9 $PID 2>/dev/null; wait $PID 2>/dev/null
 }
 shot() { import -window "$WID" "$OUT/$1.png" 2>/dev/null; }
-keys() { xdotool windowactivate --sync $WID 2>/dev/null; xdotool key --window $WID --delay 60 "$@"; }
+# windowactivate needs a window manager (WSLg has one); windowfocus covers bare servers such as Xvfb.
+focus() { xdotool windowactivate --sync "$1" >/dev/null 2>&1 || xdotool windowfocus --sync "$1" >/dev/null 2>&1; }
+keys() { focus $WID; xdotool key --delay 60 "$@" 2>/dev/null; }
 
 # 1. First start creates fceux.cfg with the defaults.
 start
@@ -74,6 +76,45 @@ check "chat line drawn on the game screen" '[ "${D2%.*}" -gt 50 ] 2>/dev/null'
 keys t; sleep 0.3; keys x y z Escape; sleep 0.5
 stop
 check "Escape cancels the prompt" '! grep -q "xyz" "$MOVIE"'
+
+# 3. Kaillera dialog (native n02 client): open it from the Netplay menu, host a peer-to-peer game
+#    with the first title of the ROM list, and let a command-line client (test_kaillera_p2p) join,
+#    select Ready and start the game.
+CLIENT=${FK_KAILLERA_CLIENT:-$OUT/test_kaillera_p2p}
+if [ ! -x "$CLIENT" ]; then
+	K=$HERE/../../src/fceuxk/kaillera
+	${CXX:-g++} -std=c++11 -O1 -pthread -o "$CLIENT" "$HERE/test_kaillera_p2p.cpp" "$K/native.cpp" \
+		"$K/n02/common/k_socket.cpp" "$K/n02/core/p2p_core.cpp" "$K/n02/core/p2p_instruction.cpp" \
+		"$K/n02/kcore/kaillera_core.cpp" 2>/dev/null
+fi
+export FCEUX_ROM_PATH="$OUT/roms"
+GAME="Other Game [60115A6E]"   # first title of the fixture ROM list (sorted)
+start "$OUT/fixture.nes"
+sleep 1.5
+keys alt+p; sleep 0.5; keys k; sleep 1.5
+KW=$(xdotool search --pid $PID --onlyvisible --name '^Kaillera$' 2>/dev/null | grep -vx "$WID" | head -1)
+check "Kaillera dialog opens from the Netplay menu" '[ -n "$KW" ]'
+if [ -n "$KW" ]; then
+	import -window "$KW" "$OUT/05-kaillera-servers.png" 2>/dev/null
+	focus $KW
+	xdotool key alt+p 2>/dev/null; sleep 2.5   # Peer-to-Peer tab; the ROM folder scan fills the game list
+	import -window "$KW" "$OUT/06-kaillera-p2p.png" 2>/dev/null
+	xdotool key alt+h 2>/dev/null; sleep 0.8   # Host
+	"$CLIENT" joinonly 127.0.0.1 27886 "$GAME" >"$OUT/kaillera-client.log" 2>&1 &
+	CP=$!
+	sleep 3
+	import -window "$KW" "$OUT/07-kaillera-room.png" 2>/dev/null
+	focus $KW
+	xdotool key alt+r 2>/dev/null              # Ready
+	for i in $(seq 1 80); do kill -0 $CP 2>/dev/null || break; sleep 0.25; done
+	wait $CP; CC=$?
+	sleep 0.5
+	import -window root "$OUT/08-kaillera-started.png" 2>/dev/null
+	cat "$OUT/kaillera-client.log"
+	check "peer joined the dialog's game, both ready, game started with the ROM list title" '[ $CC -eq 0 ]'
+	xdotool key Return 2>/dev/null
+fi
+stop
 
 echo "Screenshots: $OUT/*.png"
 echo "$([ $fails -eq 0 ] && echo 'ALL PASSED' || echo "FAILED: $fails")"
