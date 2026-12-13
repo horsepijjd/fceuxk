@@ -66,6 +66,18 @@ TlsIdentity::~TlsIdentity() {
 #ifdef _WIN32
 // wolfSSL's IP address name check calls InetPtonA, which the Windows SDK only declares (as a macro
 // for inet_pton) for Vista and newer. FCEUXK targets Windows XP, so it provides the function.
+// The linker is told to keep it: with /GL it would otherwise drop the definition before it pulls
+// in the wolfSSL objects that use it.
+#ifdef _MSC_VER
+#ifdef _M_IX86
+#pragma comment(linker, "/include:_InetPtonA")
+#else
+#pragma comment(linker, "/include:InetPtonA")
+#endif
+#endif
+#ifdef InetPtonA
+#undef InetPtonA // Newer SDKs map it to inet_pton (Vista) when the target version allows it.
+#endif
 extern "C" int InetPtonA(int family, const char* text, void* out) {
 	if (!text || !out) return -1;
 	if (family == AF_INET) {

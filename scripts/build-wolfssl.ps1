@@ -54,7 +54,10 @@ $arch = if ($Platform -eq 'x64') { 'x64' } else { 'x86' }
 $runtime = if ($Configuration -eq 'Debug') { 'MultiThreadedDebug' } else { 'MultiThreaded' }
 $buildType = if ($Configuration -eq 'Debug') { 'Debug' } else { 'Release' }
 $cflags = '/D_WIN32_WINNT=0x0501 /DWINVER=0x0501'
-if ($Platform -eq 'Win32') { $cflags += ' /arch:IA32' }
+if ($Platform -eq 'Win32') {
+    # wolfSSL marks unaligned loads with MSVC's __unaligned, which x86 ignores but reports as error C4235.
+    $cflags += ' /arch:IA32 /wd4235'
+}
 
 $options = @(
     '-G', '"NMake Makefiles"',
