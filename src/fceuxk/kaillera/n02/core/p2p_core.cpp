@@ -746,7 +746,13 @@ int p2p_modify_play_values(void *values, int size)
 		SendWindow();
 	std::string peer = P.peerData.front();
 	P.peerData.pop_front();
-	peer.resize(size, '\0');
+	if (peer.size() != (size_t)size)
+	{
+		// Both players must send values of one size (like a Kaillera server requires).
+		p2p_core_debug("Peer value size %d differs from ours (%d). Dropping game", (int)peer.size(), size);
+		p2p_drop_game();
+		return -1;
+	}
 	const std::string own = P.userData.front();
 	P.userData.pop_front();
 	char *out = (char *)values;
