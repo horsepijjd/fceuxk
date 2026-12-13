@@ -135,7 +135,7 @@
 #define FK_KSYNC_CHUNK 5               // blob bytes per data tick
 #define FK_KSYNC_MAX_SLOTS 8           // Kaillera returns up to 8 players
 #define FK_KSYNC_BUFFER (FK_KSYNC_PAYLOAD * FK_KSYNC_MAX_SLOTS)
-#define FK_KSYNC_VERSION 3
+#define FK_KSYNC_VERSION 4
 #define FK_KSYNC_HELLO_LIMIT (2u * 1024u * 1024u)
 #define FK_KSYNC_SIZE_MAX ((1u << 22) - 1)   // largest blob a begin tick can announce
 #define FK_KSYNC_WARMUP_TIMEOUT_S 60   // seconds without a finished warm-up before giving up
@@ -352,5 +352,18 @@ void FK_KailleraReceiveChat(const char *nick, const char *text);
 void FK_KailleraPlayerDropped(const char *nick, int player);
 // Automated tests: a non-zero seed replaces the local pad with a pseudo-random pattern.
 void FK_KailleraSetTestInput(uint32_t seed);
+
+// ---- FDS disk delta (FKB1 battery type 3, see FK_SessionCaptureBatteryCompact) ---------------
+// Every peer has the same ROM (SHA-256), so it has the same original disk image; player 1 sends
+// only where its disks differ from it. Block layout: sides (1-8), CRC-32 of the original image
+// (all sides, uint32 LE), then runs until the end of the block: uint32 LE offset, uint32 LE
+// length (1 or more), that many bytes of player 1's image. Runs are ascending, separated by at
+// least FK_FDS_DELTA_GAP equal bytes, and end inside the image. No runs: the disks are unmodified.
+#define FK_FDS_SIDE_SIZE 65500
+#define FK_FDS_DELTA_GAP 9
+void FK_FdsDeltaEncode(const uint8_t *original, const uint8_t *current, uint8_t sides, std::vector<uint8_t> &out);
+// Rebuilds player 1's image (sides * FK_FDS_SIDE_SIZE bytes) on this machine's original image.
+// False (out unchanged) for a different side count or original image, or a malformed block.
+bool FK_FdsDeltaDecode(const uint8_t *original, uint8_t sides, const uint8_t *delta, size_t size, std::vector<uint8_t> &out);
 
 #endif

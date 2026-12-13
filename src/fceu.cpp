@@ -936,6 +936,7 @@ void FCEUI_Emulate(uint8 **pXBuf, int32 **SoundBuf, int32 *SoundBufSize, int ski
 		return;
 	}
 
+	FK_HookFrameDone(); // FCEUXK: test trace of movie playback
 	FCEU_PutImage();
 
 #ifdef __WIN_DRIVER__

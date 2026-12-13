@@ -838,3 +838,59 @@ std::string FK_KSync::PlayerName(int player) const
 {
 	return player >= 1 && player <= FK_KSYNC_MAX_SLOTS ? names[player - 1] : std::string();
 }
+
+// ---- FDS disk delta ----------------------------------------------------------------------------
+void FK_FdsDeltaEncode(const uint8_t *original, const uint8_t *current, uint8_t sides, std::vector<uint8_t> &out)
+{
+	const size_t total = (size_t)sides * FK_FDS_SIDE_SIZE;
+	out.clear();
+	out.push_back(sides);
+	Append32(out, FK_Crc32(0, original, total));
+	size_t i = 0;
+	while (i < total)
+	{
+		if (original[i] == current[i])
+		{
+			i++;
+			continue;
+		}
+		// A run ends after FK_FDS_DELTA_GAP equal bytes; shorter gaps cost less than a new header.
+		const size_t start = i;
+		size_t end = i + 1;
+		for (size_t k = end; k < total && k - end < FK_FDS_DELTA_GAP; k++)
+		{
+			if (original[k] != current[k])
+				end = k + 1;
+		}
+		Append32(out, (uint32_t)start);
+		Append32(out, (uint32_t)(end - start));
+		out.insert(out.end(), current + start, current + end);
+		i = end;
+	}
+}
+
+bool FK_FdsDeltaDecode(const uint8_t *original, uint8_t sides, const uint8_t *delta, size_t size, std::vector<uint8_t> &out)
+{
+	if (sides < 1 || sides > 8 || !original || !delta || size < 5 || delta[0] != sides)
+		return false;
+	const size_t total = (size_t)sides * FK_FDS_SIDE_SIZE;
+	if (Le32(delta + 1) != FK_Crc32(0, original, total))
+		return false;   // another disk image than player 1's
+	std::vector<uint8_t> image(original, original + total);
+	size_t pos = 5, prevEnd = 0;
+	while (pos < size)
+	{
+		if (size - pos < 8)
+			return false;
+		const uint32_t offset = Le32(delta + pos);
+		const uint32_t length = Le32(delta + pos + 4);
+		pos += 8;
+		if (length == 0 || offset < prevEnd || offset >= total || length > total - offset || length > size - pos)
+			return false;
+		memcpy(&image[offset], delta + pos, length);
+		pos += length;
+		prevEnd = (size_t)offset + length;
+	}
+	out.swap(image);
+	return true;
+}

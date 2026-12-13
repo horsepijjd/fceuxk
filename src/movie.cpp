@@ -1206,15 +1206,19 @@ void FCEUI_SaveMovie(const char *fname, EMOVIE_FLAG flags, std::wstring author)
 	if(flags & MOVIE_FLAG_FROM_POWERON)
 	{
 		movieFromPoweron = true;
-		poweron(true);
+		if (!(flags & MOVIE_FLAG_FK_ALREADY_POWERED)) // FCEUXK
+			poweron(true);
 	}
 	else if(flags & MOVIE_FLAG_FROM_SAVERAM)
 	{
 		movieFromPoweron = true;
 		MovieData::dumpSaveramTo(&currMovieData.saveram,Z_NO_COMPRESSION); //i guess with this there's a chance someone could hack the file, at least, so maybe it's helpfu
-		bogorf = true;
-		poweron(false);
-		bogorf = false;
+		if (!(flags & MOVIE_FLAG_FK_ALREADY_POWERED)) // FCEUXK
+		{
+			bogorf = true;
+			poweron(false);
+			bogorf = false;
+		}
 	}
 	else //from savestate
 	{

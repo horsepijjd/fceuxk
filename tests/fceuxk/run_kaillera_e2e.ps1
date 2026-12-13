@@ -29,6 +29,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'kaillera_common.ps1')
+. (Join-Path $PSScriptRoot 'movie_replay.ps1')
 $fails = 0
 function Check([bool]$ok, [string]$what) { if ($ok) { "PASS: $what" } else { "FAIL: $what"; $script:fails++ } }
 
@@ -174,7 +175,35 @@ function Run-Game([int]$n) {
 		$expect = $true
 		for ($k = 0; $k -lt $n; $k++) { if ($ports[$k] -eq 0) { $expect = $false } }
 		Check $expect ($who + 'input of every player in the movie (' + ($ports[0..($n - 1)] -join '/') + ' frames with buttons)')
-		if ($c.Player -gt 1) {
+		# Each movie segment replayed offline in a fresh instance (another .sav than any player's):
+		# the RAM+battery CRC of every frame equals the live game's. The first segment starts from
+		# the synchronized power-on (player 1's battery as saveram, no savestate), the one after the
+		# state transfer from that state.
+		$live = Read-Trace $c.Trace
+		$resumeAt = $live.Marks | Where-Object { $_[0] -eq 'P' -and $_[1] -gt 0 } | Select-Object -First 1
+		$segments = @(Get-ChildItem (Join-Path $c.Dir 'movies') -Filter '*kaillera*.fm2' | Sort-Object CreationTime, Name)
+		$otherSav = New-Object byte[] 8192
+		for ($k = 0; $k -lt $otherSav.Length; $k++) { $otherSav[$k] = [byte](0xA5 -bxor ($k -band 0xFF)) }
+		for ($s = 0; $s -lt [math]::Min(2, $segments.Count); $s++) {
+			$what = $who + "movie segment $($s + 1) "
+			$header = Get-MovieHeader $segments[$s].FullName
+			if ($s -eq 0) {
+				Check (-not $header.Savestate -and $header.Saveram) ($what + 'starts from power-on with saveram (no savestate)')
+			} else {
+				Check ($header.Savestate -and -not $header.Saveram) ($what + 'starts from the transferred savestate')
+			}
+			$offset = if ($s -eq 0) { 0 } elseif ($resumeAt) { $resumeAt[1] } else { -1 }
+			$r = Invoke-MovieReplay $Exe $segments[$s].FullName (New-KailleraTestRom 7) 'Kaillera Test.nes' (Join-Path $OutDir "n$n\replay-p$($c.Player)-s$($s + 1)") $otherSav
+			$same = 0; $diff = 0
+			for ($f = 0; $f -lt $header.Records; $f++) {
+				$v = $r.Frames[$f]
+				$ref = $live.Frames[$offset + $f]
+				if ($v -and $ref -and $v[0] -eq $ref) { $same++ } else { $diff++; if ($diff -le 3) { "$what" + "frame $f (live $($offset + $f)): replay $($v -join '/') live $ref" } }
+			}
+			"$what$($header.Records) records, replay ended: $($r.Ended) after $($r.Records), $same equal, $diff different"
+			Check ($r.Ended -and $r.Records -eq $header.Records -and $header.Records -gt 100) ($what + 'plays to its end offline')
+			Check ($offset -ge 0 -and $diff -eq 0) ($what + 'replays in sync with the live game (RAM+battery CRC per frame)')
+		}		if ($c.Player -gt 1) {
 			$now = [IO.File]::ReadAllBytes((Join-Path $c.Dir 'sav\Kaillera Test.sav'))
 			Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($c.Sav)) ($who + 'own .sav untouched (player 1''s save stayed in memory)')
 		}

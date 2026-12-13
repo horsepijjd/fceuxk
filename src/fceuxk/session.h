@@ -103,6 +103,8 @@ void FK_SessionAfterUserStateLoad(bool ok);     // core hook (state.cpp)
 
 // Power-cycles the console for a synchronized start: every peer calls it after FK_SettingsApply
 // (player 1's RAM init seed is kept) and before FK_SessionApplyBattery. Requires a session.
+// It powers on the way FCEUX's movie playback does (save RAM cleared, then the local battery
+// written back), so FK_AutoMovieStartAtPowerOn can record a movie that starts from here.
 bool FK_SessionPowerCycle(void);
 
 // ---- save prevention -------------------------------------------------------------------------
@@ -154,8 +156,16 @@ bool FK_SessionCaptureState(std::vector<uint8_t> &out, int level = 1);
 bool FK_SessionApplyState(const uint8_t *data, size_t size);
 // Battery RAM (cartridge) or FDS disk sides of the running game: "FKB1", type (1 cart, 2 FDS),
 // block count, then per block uint32 LE length + data. Empty data and true if the game has none.
+// Native netplay and the test traces use this full form.
 bool FK_SessionCaptureBattery(std::vector<uint8_t> &out);
+// The same for Kaillera, where every byte costs a tick: FDS games send type 3, the changes
+// against the original disk image every peer loaded (FK_FdsDeltaEncode in kaillera_sync.h;
+// a few bytes when player 1's disks are unmodified). Falls back to type 2 when the original
+// image is not in memory. Carts: the same as FK_SessionCaptureBattery.
+bool FK_SessionCaptureBatteryCompact(std::vector<uint8_t> &out);
 // Applies player 1's battery data in memory only (never written to disk on this machine).
+// Accepts types 1, 2 and 3 (type 3 is rebuilt on this machine's original disk image, whose
+// CRC-32 must match player 1's).
 bool FK_SessionApplyBattery(const uint8_t *data, size_t size);
 
 #endif

@@ -6,6 +6,7 @@
 #include "automovie.h"
 #include "chat.h"
 #include "fsutil.h"
+#include "kaillera_sync.h"   // FDS disk delta
 
 #include "../types.h"
 #include "../fceu.h"
@@ -29,6 +30,7 @@ extern uint8 vsdip;
 bool FCEUI_GetDisableSpriteLimitation(void);   // ppu.cpp (FCEUXK)
 bool FDS_ExportDisks(std::vector<uint8> &out);  // fds.cpp (FCEUXK)
 bool FDS_ImportDisks(const uint8 *data, size_t size);
+bool FDS_ExportOriginalDisks(std::vector<uint8> &out);
 
 namespace
 {
@@ -451,9 +453,36 @@ bool FK_SessionPowerCycle(void)
 {
 	if (session.kind == FK_SESSION_NONE || !GameInfo)
 		return false;
+	// The power-on of FCEUX's movie playback (movie.cpp poweron(true)): no new RAM seed, the
+	// save RAM cleared (GI_RESETSAVE), then the save RAM written back (the movie's saveram here
+	// the local battery, which FK_SessionApplyBattery then replaces on the other players). A
+	// movie recorded from this point (FK_AutoMovieStartAtPowerOn) therefore plays back exactly.
+	std::vector<std::vector<uint8> > saved;
+	const bool cart = GameInfo->type != GIT_FDS && GameInfo->type != GIT_NSF && currCartInfo && currCartInfo->battery;
+	if (cart)
+	{
+		for (size_t i = 0; i < currCartInfo->SaveGame.size(); i++)
+		{
+			const CartInfo::SaveGame_t &g = currCartInfo->SaveGame[i];
+			saved.push_back(g.bufptr ? std::vector<uint8>(g.bufptr, g.bufptr + g.buflen) : std::vector<uint8>());
+		}
+	}
+	extern int disableBatteryLoading;   // cart.cpp
+	const int savedDisable = disableBatteryLoading;
 	applyingSettings = true;
+	disableBatteryLoading = 1;
 	PowerNES();
+	disableBatteryLoading = savedDisable;
 	applyingSettings = false;
+	if (cart)
+	{
+		for (size_t i = 0; i < saved.size() && i < currCartInfo->SaveGame.size(); i++)
+		{
+			const CartInfo::SaveGame_t &g = currCartInfo->SaveGame[i];
+			if (g.bufptr && g.buflen == saved[i].size() && !saved[i].empty())
+				memcpy(g.bufptr, &saved[i][0], g.buflen);
+		}
+	}
 	return true;
 }
 
@@ -772,6 +801,29 @@ bool FK_SessionCaptureBattery(std::vector<uint8_t> &out)
 	out.swap(b);
 	return true;
 }
+bool FK_SessionCaptureBatteryCompact(std::vector<uint8_t> &out)
+{
+	out.clear();
+	if (!GameInfo)
+		return false;
+	if (GameInfo->type != GIT_FDS)
+		return FK_SessionCaptureBattery(out);
+	std::vector<uint8> disks, original;
+	if (!FDS_ExportDisks(disks) || !FDS_ExportOriginalDisks(original) || disks.size() != original.size() ||
+		disks.size() % FK_FDS_SIDE_SIZE != 0)
+		return FK_SessionCaptureBattery(out);   // full disks (type 2)
+	std::vector<uint8_t> delta;
+	FK_FdsDeltaEncode(&original[0], &disks[0], (uint8_t)(disks.size() / FK_FDS_SIDE_SIZE), delta);
+	if (delta.size() > FK_BATTERY_SIZE_LIMIT)
+		return false;
+	out.push_back('F'); out.push_back('K'); out.push_back('B'); out.push_back('1');
+	out.push_back(3);
+	out.push_back(1);
+	for (int i = 0; i < 4; i++) out.push_back((uint8_t)(delta.size() >> (8 * i)));
+	out.insert(out.end(), delta.begin(), delta.end());
+	return true;
+}
+
 bool FK_SessionApplyBattery(const uint8_t *data, size_t size)
 {
 	if (!GameInfo)
@@ -802,6 +854,17 @@ bool FK_SessionApplyBattery(const uint8_t *data, size_t size)
 	if (type == 2)
 	{
 		if (GameInfo->type != GIT_FDS || count != 1 || !FDS_ImportDisks(data + blocks[0].first, blocks[0].second))
+			return false;
+	}
+	else if (type == 3)
+	{
+		// Player 1's changes against the original disk image (the same ROM on every peer).
+		std::vector<uint8> original, disks;
+		if (GameInfo->type != GIT_FDS || count != 1 || !FDS_ExportOriginalDisks(original) || original.empty() ||
+			original.size() % FK_FDS_SIDE_SIZE != 0 ||
+			!FK_FdsDeltaDecode(&original[0], (uint8_t)(original.size() / FK_FDS_SIDE_SIZE), data + blocks[0].first,
+				blocks[0].second, disks) ||
+			!FDS_ImportDisks(&disks[0], disks.size()))
 			return false;
 	}
 	else if (type == 1)

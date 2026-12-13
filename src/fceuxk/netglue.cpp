@@ -567,8 +567,9 @@ void BeginGame()
 	// RAM seed and battery data, or player 1's state (start state, late join).
 	if (!info.host && !FK_SettingsApply(info.settings.empty() ? NULL : &info.settings[0], info.settings.size()))
 		return Fail("The host's emulation settings are invalid.");
-	if (info.state.empty())
-		PowerNES();
+	const bool powerOn = info.state.empty();
+	if (powerOn)
+		FK_SessionPowerCycle();   // like movie playback: save RAM cleared, local battery back
 	if (!info.host && !info.save.empty() && !FK_SessionApplyBattery(&info.save[0], info.save.size()))
 		return Fail("The host's battery save does not fit this game.");
 
@@ -586,7 +587,11 @@ void BeginGame()
 	FCEUMOV_SetExternalRecording(true);
 	if (!g.controller.Start(*g.session, info, cb))
 		return Fail(g.controller.Error());
-	FK_AutoMovieStart();
+	// No frame ran since the power cycle: the movie starts from it (or from the start state).
+	if (powerOn)
+		FK_AutoMovieStartAtPowerOn();
+	else
+		FK_AutoMovieStart();
 	g.stage = kRunning;
 	if (TestActive())
 		TestOnGameStarted();

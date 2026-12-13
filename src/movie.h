@@ -31,7 +31,13 @@ enum EMOVIE_FLAG
 	//so that we can get rid of the sync hack code
 	MOVIE_FLAG_NOSYNCHACK = (1<<4),
 
-	MOVIE_FLAG_FROM_SAVERAM = (1<<5)
+	MOVIE_FLAG_FROM_SAVERAM = (1<<5),
+
+	// FCEUXK: with FROM_POWERON or FROM_SAVERAM, the caller has just powered the console on the
+	// way movie playback does (save RAM reset, then the save RAM written back): start recording
+	// at this power-on instead of power-cycling again. Online sessions use it after their
+	// synchronized power cycle. Never written to the movie file.
+	MOVIE_FLAG_FK_ALREADY_POWERED = (1<<6)
 };
 
 typedef struct
