@@ -44,8 +44,13 @@
 // Chat
 //   Ordinary text goes through kailleraChatSend. Messages starting with "\r\n" are never shown:
 //   FCEUXK sends "\r\nFKN<player>" once at game start so peers can map the Kaillera nick of a
-//   chat line to a player number ("\r\nDA..." from Snes9x++ is hidden as well). A peer's own
-//   chat lines echoed by the server are not shown twice.
+//   chat line to a player number ("\r\nDA..." from Snes9x++ is hidden as well). A mapped line is
+//   shown with that player's hello name (the name in the movie authors). A peer's own chat lines
+//   echoed by the server are not shown twice. Text on the wire is 8-bit: the Win32 backend sends
+//   the ANSI code page (what the n02 window shows) and accepts UTF-8 or ANSI.
+// Ports: a native client (Qt n02) implements FK_KSyncTransport with its own game-data and chat
+//   messages and uses the driver API below exactly like the Win32 backend; the bytes above are
+//   then identical, so DLL and native players can share a game.
 
 #ifndef FCEUXK_KAILLERA_SYNC_H
 #define FCEUXK_KAILLERA_SYNC_H

@@ -329,8 +329,12 @@ bool FK_KSync::ProcessSlot(int index, const uint8_t *slot)
 			}
 			mode = MODE_TRANSFER;   // from the next tick on, emulation waits for the state
 			if (core)
-				core->ChatSystem(options.localPlayer == 1 ? "Kaillera: sending your savestate to the other players..."
-					: "Kaillera: receiving player 1's savestate...");
+			{
+				char msg[120];
+				snprintf(msg, sizeof(msg), options.localPlayer == 1 ? "Kaillera: sending your savestate (%u KB) to the other players..."
+					: "Kaillera: receiving player 1's savestate (%u KB)...", (unsigned)((arg + 1023) / 1024));
+				core->ChatSystem(msg);
+			}
 		}
 		else
 		{
