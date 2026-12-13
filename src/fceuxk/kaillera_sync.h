@@ -5,44 +5,80 @@
 // transfer with a per-player veto, hidden chat sentinels) follows the Snes9x++ and VirtuaNES-K
 // Kaillera code by the same author; the wire format below is FCEUXK's own.
 //
-// Wire protocol "FKK2"
+// How Kaillera clients and servers behave (measured, kspeed stream, December 2026)
+// --------------------------------------------------------------------------------
+// Measured with the real n02 v0.18 kailleraclient.dll (x64 and x86), the native n02 core in
+// kaillera/n02 and EmuLinker-K 1.0.2, with 0, 50, 100 and 150 ms of added round trip.
+// - kailleraModifyPlayValues has no 60 calls/s limit. Each call sends a value and returns the
+//   oldest tick not yet returned; it blocks only while the client already has W values in flight,
+//   W = (frame delay + 1) * connection type, where EmuLinker-K's frame delay is
+//   floor(ping * 60 / 1000 / connection type) + 1. Called back-to-back (as Snes9x++ and FCEUXK
+//   do during transfers) a client makes W calls per round trip: about 60 + 120 * type / RTT(ms)
+//   calls/s. Measured: 2200-5000 calls/s on loopback; at +100 ms 78 calls/s with "LAN (60 PPS)"
+//   (type 1, W = 8) and 175 calls/s with "Bad" (type 6, W = 18). The server waits for every
+//   player's n-th value, so the slowest player's W / RTT limits the game. A frame-paced client
+//   makes 60 calls/s, so only the synchronization ticks below gain from back-to-back calls.
+// - The game data cache: the server keeps the last 256 combined values it sent to each player;
+//   a repeat is sent as a 1-byte index (Kaillera 0.83 message 0x13) instead of the data (0x12).
+//   Idle and padding values hit it; transfer data, which changes every tick, misses it and evicts
+//   older entries (EmuLinker-K and n02 use the same FIFO order, so the indexes stay in step). The
+//   cache saves bandwidth, not round trips: varying and constant values ran at the same call rate
+//   at +100 ms, and within 10-25% of each other on loopback. n02 never sends 0x13 itself.
+// - n02 v0.18 (the DLL, not the open n02 core) starts every game with a 60-call window: for its
+//   first 60 calls it sends the value of call 0 again instead of the value it was given and
+//   returns "ticks" that hold its own call-0 value in every player's slot (or 0 while its frame
+//   delay is buffering). What the application sends in those calls is lost and the returned ticks
+//   differ between players. Snes9x++ clears this window with 60 calls of zero padding before its
+//   first transfer (30 + 30 in win32/kaillera.cpp); FKK3 uses the warm-up below instead.
+// - EmuLinker-K starts the game with a few ticks of zeros for every player (6 on loopback, 12 at
+//   +100 ms); n02 v0.18 hides them inside its 60-call window, the native core returns them.
+//
+// Wire protocol "FKK3"
 // --------------------
-// Every kailleraModifyPlayValues() call of the whole game (startup, transfers, frames) sends
-// FK_KSYNC_PAYLOAD (5) bytes per player. The size never changes: Kaillera servers combine the
-// players' values per frame and do not handle a size that changes during a game, and they
+// Every kailleraModifyPlayValues() call of the whole game (warm-up, startup, transfers, frames)
+// sends FK_KSYNC_PAYLOAD (5) bytes per player. The size never changes: Kaillera servers combine
+// the players' values per frame and do not handle a size that changes during a game, and they
 // struggle with big values (the server sends players * connection type * size bytes per packet,
 // and resends the last few packets in each datagram). Like Snes9x++ (5 bytes for everything),
 // FCEUXK sends very small values very quickly instead: transfers run as back-to-back calls
-// without emulating or throttling frames (the backends only pump the UI between calls). 5 bytes =
-// 1 control byte (needed to tell idle, begin and data ticks and dropped players apart), 1 pad byte
-// on frame ticks, and 4 transfer bytes per data tick (80% of the payload).
+// without emulating or throttling frames (the backends only pump the UI between calls), and data
+// ticks carry 5 bytes of the transfer (no control byte: the begin tick gives the length).
 //
 // Kaillera combines the n-th call of every player into the n-th result ("tick"), delivered to
 // everyone in the same order; calls that return 0 (the client is still buffering its frame delay)
-// carry no data, but what they sent becomes a later tick. Every peer processes every tick with the
-// same rules, so all peers make the same decisions on the same tick; nothing is acknowledged or
-// retransmitted, and no padding windows are needed. A tick is an emulated frame if the session was
-// in the PLAYING mode before the tick, otherwise a sync tick (no frame).
+// carry no data, but what they sent becomes a later tick. After the warm-up every peer processes
+// every tick with the same rules, so all peers make the same decisions on the same tick; nothing
+// is acknowledged or retransmitted, and no padding windows are needed. A tick is an emulated frame
+// if the session was in the PLAYING mode before the tick, otherwise a sync tick (no frame).
 //
 // One player's 5 bytes:
-//   [0]      control: 0xD0 idle, 0xD4 begin a blob, 0xD8-0xDB blob data (low 2 bits: the chunk's
-//            index in the blob mod 4). 0x00 = no data (player dropped). 0xFC: an FCEUXK build
-//            with the older 64-byte "FKK1" protocol. Anything else: not FCEUXK.
+//   [0]      control: 0xC8 warm-up, 0xD0 idle, 0xD4 begin a blob. 0x00 = no data (the player
+//            dropped, or the server's zero ticks at the start). 0xFC: FCEUXK with the 64-byte
+//            protocol FKK1; 0xD8-0xDB, or 0xD4 during the warm-up: FKK2. Anything else: not FCEUXK.
+//   warm-up: [1] zero, [2] the sender's player number, [3] 1 once the sender received a real
+//            tick (else 0), [4] call counter: 0 in the first call, then 1-255 (never 0 again)
 //   idle:    [1] NES pad of the sender's local player-1 controller (A B Select Start Up Down Left
 //            Right in FCEUX bit order), [2..4] zero
-//   begin:   [1] pad (as above), [2] kind (1 hello, 2 savestate), [3..4] zero
-//   data:    [1..4] the next 4 bytes of the framed blob: blob size (uint32 LE, 1..the limit of
-//            the kind), the blob, its CRC-32 (uint32 LE), zero padding in the last chunk.
-//            No pad: data ticks are never frames (a hello is sent during STARTUP, a savestate's
-//            chunks follow its begin, which switches every peer to TRANSFER); a data tick that
-//            would be a frame is a violation.
-// The chunks of a blob follow its begin in order, one per tick. A blob is complete when all
-// bytes arrived and the CRC matches. Any violation (unknown control byte, data without a begin
-// or with a wrong chunk index, non-zero padding, a size over the limit, a bad CRC, a blob kind
-// that is not allowed now) ends the game on every peer with a message. Throughput: 4 bytes per
-// tick, 256 ticks per KB.
-//// Session
-//   STARTUP: every player sends a hello blob: "FKH1", protocol version 2, player number, flags
+//   begin:   [1] pad (as above), [2] kind (bits 7-6: 1 hello, 2 savestate) and bits 21-16 of the
+//            blob size, [3] bits 15-8, [4] bits 7-0 (size 1..the limit of the kind, < 4 MB)
+//   data:    the ceil((size + 4) / 5) ticks after a begin are that player's data ticks, all five
+//            bytes: the blob, its CRC-32 (uint32 LE), zero padding in the last tick. Data ticks
+//            are never frames (a hello is sent during STARTUP, a savestate's data follows its
+//            begin, which switches every peer to TRANSFER).
+// A blob is complete when all its data ticks arrived and the CRC matches. Any violation (unknown
+// control byte, non-zero padding, a size over the limit, a bad CRC, a blob kind that is not
+// allowed now) ends the game on every peer with a message. Throughput: 5 bytes per tick, 205
+// ticks per KB.
+// Session
+//   WARM-UP: every player sends warm-up values. A returned tick is real if every player's slot is
+//     zero or a warm-up value with that slot's player number, and the own slot's counter is not 0
+//     (n02 v0.18's fake ticks hold the own call-0 value in every slot); others are skipped
+//     locally. After the first real tick a player sets its ready byte. The first tick in which
+//     player 1 and every other non-zero slot are ready ends the warm-up on every peer (it is the
+//     same tick everywhere: it holds values sent after their senders saw real ticks). Players
+//     whose slot is zero in that tick are out of the game. A tick in which someone is ready and
+//     player 1's slot is zero ends the game ("player 1 left").
+//   STARTUP: every player sends a hello blob: "FKH1", protocol version 3, player number, flags
 //     (bit0 allows savestate transfers, bit1 settings present, bit2 battery present), name length,
 //     UTF-8 name (nick= from n02.ini, else the netplay nickname), the ROM's SHA-256 (zero if
 //     unknown), and for player 1 the settings blob (FK_SettingsCapture: length byte + data) and
@@ -77,15 +113,18 @@
 #include <vector>
 
 #define FK_KSYNC_PAYLOAD 5             // bytes per player in every kailleraModifyPlayValues call
-#define FK_KSYNC_IDLE 0xD0             // control bytes of FKK2
+#define FK_KSYNC_WARMUP 0xC8           // control bytes of FKK3
+#define FK_KSYNC_IDLE 0xD0
 #define FK_KSYNC_BEGIN 0xD4
-#define FK_KSYNC_DATA 0xD8             // | chunk index mod 4
 #define FK_KSYNC_MAGIC_FKK1 0xFC       // the older 64-byte protocol (refused)
-#define FK_KSYNC_CHUNK 4               // blob bytes per data tick
+#define FK_KSYNC_FKK2_DATA 0xD8        // FKK2 data ticks 0xD8-0xDB (refused)
+#define FK_KSYNC_CHUNK 5               // blob bytes per data tick
 #define FK_KSYNC_MAX_SLOTS 8           // Kaillera returns up to 8 players
 #define FK_KSYNC_BUFFER (FK_KSYNC_PAYLOAD * FK_KSYNC_MAX_SLOTS)
-#define FK_KSYNC_VERSION 2
+#define FK_KSYNC_VERSION 3
 #define FK_KSYNC_HELLO_LIMIT (2u * 1024u * 1024u)
+#define FK_KSYNC_SIZE_MAX ((1u << 22) - 1)   // largest blob a begin tick can announce
+#define FK_KSYNC_WARMUP_TIMEOUT_S 60   // seconds without a finished warm-up before giving up
 
 // What the protocol needs from the Kaillera client. Both functions run on the emulation thread.
 struct FK_KSyncTransport
@@ -189,19 +228,19 @@ private:
 	struct Outgoing
 	{
 		uint8_t kind;
-		std::vector<uint8_t> bytes;       // framed: size, blob, CRC-32, zero padding
+		uint32_t size;                    // blob size (announced in the begin tick)
+		std::vector<uint8_t> bytes;       // blob, CRC-32, zero padding to a multiple of 5
 		size_t offset;
-		uint32_t chunks;                  // data chunks sent
 		bool begun;
 	};
 	struct Incoming
 	{
 		bool active;
 		uint8_t kind;
-		uint32_t total;                   // blob size, 0 until the first chunk arrived
-		uint32_t chunks;                  // data chunks received
-		std::vector<uint8_t> bytes;       // framed bytes received
-		Incoming() : active(false), kind(0), total(0), chunks(0) {}
+		uint32_t total;                   // blob size from the begin tick
+		uint32_t left;                    // data ticks still to come
+		std::vector<uint8_t> bytes;       // data bytes received
+		Incoming() : active(false), kind(0), total(0), left(0) {}
 	};
 	struct Hello
 	{
@@ -218,6 +257,7 @@ private:
 
 	void BuildSend(uint8_t *out, uint8_t pad);
 	void Queue(uint8_t kind, const std::vector<uint8_t> &blob);
+	StepResult WarmUp(const uint8_t *buf, int slots);
 	bool ProcessSlot(int index, const uint8_t *slot, bool frame);
 	bool BlobComplete(int index, uint8_t kind, std::vector<uint8_t> &bytes);
 	bool ParseHello(int index, const std::vector<uint8_t> &bytes);
@@ -229,6 +269,10 @@ private:
 	FK_KSyncCore *core;
 	FK_KSyncOptions options;
 	Mode mode;
+	bool warm;                        // STARTUP: still in the warm-up
+	bool localReady;                  // a real tick arrived (sent in the warm-up values)
+	uint8_t warmCounter;              // warm-up call counter: 0, then 1-255
+	uint64_t warmStartUs;
 	std::string endReason;
 	uint64_t ticks;
 	uint64_t syncStartTick;           // first tick of the synchronization in progress
@@ -236,6 +280,7 @@ private:
 	size_t syncBytes;
 	SyncStats lastSync;
 	std::vector<Outgoing> outgoing;
+	std::vector<uint8_t> pendingHello;   // queued when the warm-up ends
 	Incoming incoming[FK_KSYNC_MAX_SLOTS];
 	Hello hellos[FK_KSYNC_MAX_SLOTS];
 	bool absent[FK_KSYNC_MAX_SLOTS];

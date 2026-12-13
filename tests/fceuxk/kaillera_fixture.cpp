@@ -8,6 +8,8 @@
 //   FKFIX_SESSION  shared memory name        FKFIX_PLAYER   1-4 (0 = list only, no game)
 //   FKFIX_PLAYERS  players in the game       FKFIX_DELAY    frame delay (default 3)
 //   FKFIX_GAME     substring of the game title to start (default: first game)
+//   FKFIX_STARTUP_WINDOW  calls at the start of a game that behave like n02 v0.18 (default 60):
+//                  the call-0 value is sent instead of the given one and returned in every slot
 //   FKFIX_LOG      log file
 // The window ("Kaillera fixture") stays open after the game until it gets WM_CLOSE.
 
@@ -62,6 +64,8 @@ Shared *shared;
 int me = -1;                    // player index 0-3
 int players = 0;
 int delay = 3;
+int startupWindow = 60;        // n02 v0.18: the first 60 calls repeat the call-0 value
+std::vector<unsigned char> firstValue;
 LONG calls = 0;
 int gameSize = 0;                // the value size of this game (Kaillera servers need a fixed size)
 LONG chatSeen = 0;
@@ -223,6 +227,8 @@ extern "C" __declspec(dllexport) int WINAPI kailleraSelectServerDialog(HWND pare
 	Log("games: %d", count);
 	me = atoi(Env("FKFIX_PLAYER").c_str()) - 1;
 	players = atoi(Env("FKFIX_PLAYERS").c_str());
+	if (!Env("FKFIX_STARTUP_WINDOW").empty())
+		startupWindow = atoi(Env("FKFIX_STARTUP_WINDOW").c_str());
 	if (!Env("FKFIX_DELAY").empty())
 		delay = atoi(Env("FKFIX_DELAY").c_str());
 	if (players < 1 || players > 4 || me >= players)
@@ -284,6 +290,9 @@ extern "C" __declspec(dllexport) int WINAPI kailleraModifyPlayValues(void *value
 	}
 	gameSize = size;
 	const LONG c = calls++;
+	if (c == 0)
+		firstValue.assign((unsigned char *)values, (unsigned char *)values + size);
+	const bool window = c < startupWindow;
 	// The ring is shared: wait until every active player has read the slot we overwrite.
 	DWORD start = GetTickCount();
 	for (;;)
@@ -300,7 +309,7 @@ extern "C" __declspec(dllexport) int WINAPI kailleraModifyPlayValues(void *value
 			return -1;
 		Sleep(1);
 	}
-	memcpy(shared->ring[c % kRing][me], values, size);
+	memcpy(shared->ring[c % kRing][me], window ? (const void *)&firstValue[0] : values, size);
 	MemoryBarrier();
 	InterlockedExchange(&shared->written[me], c + 1);
 	PollChat();
@@ -308,6 +317,14 @@ extern "C" __declspec(dllexport) int WINAPI kailleraModifyPlayValues(void *value
 	if (c < delay)
 		return 0;
 	const LONG tick = c - delay;
+	if (window)
+	{
+		// n02 v0.18 returns its own first value in every slot; the real tick is never returned.
+		for (int p = 0; p < players; p++)
+			memcpy((unsigned char *)values + p * size, &firstValue[0], size);
+		InterlockedExchange(&shared->consumed[me], tick + 1);
+		return players * size;
+	}
 	start = GetTickCount();
 	for (;;)
 	{
