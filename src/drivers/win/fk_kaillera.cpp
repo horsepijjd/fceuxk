@@ -196,7 +196,13 @@ static void UnloadApi(void)
 }
 
 // Asks the client's windows (top-level windows of this process created by the DLL) to close.
-// n02 draws its windows with JUCE: class "JUCE_<n>", no instance handle.
+// n02 draws its windows with JUCE: class "JUCE_<n>", no instance handle. n02 v0.18 ignores
+// WM_CLOSE on its server window while a game room is open (the room is a modal component inside
+// it, centred, 650x275, its close button 307 px right of and 124 px above the window's centre,
+// at any window size), so the room's close button is clicked first: JUCE takes the position
+// of posted mouse messages from lParam. The point lies outside n02's other windows (server
+// list, peer-to-peer), and on the server window without a room it is in the user list, where a
+// click only selects a row.
 static BOOL CALLBACK CloseClientWindow(HWND hwnd, LPARAM)
 {
 	DWORD pid = 0;
@@ -206,8 +212,22 @@ static BOOL CALLBACK CloseClientWindow(HWND hwnd, LPARAM)
 	char cls[64];
 	if (!GetClassNameA(hwnd, cls, sizeof(cls)))
 		cls[0] = 0;
-	if ((HMODULE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE) == api.dll || !strncmp(cls, "JUCE_", 5))
-		PostMessage(hwnd, WM_CLOSE, 0, 0);
+	const bool juce = !strncmp(cls, "JUCE_", 5);
+	if ((HMODULE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE) != api.dll && !juce)
+		return TRUE;
+	RECT rc;
+	if (juce && GetClientRect(hwnd, &rc))
+	{
+		const int x = rc.right / 2 + 307, y = rc.bottom / 2 - 124;
+		if (x > 0 && y > 0 && x < rc.right && y < rc.bottom)
+		{
+			const LPARAM at = MAKELPARAM(x, y);
+			PostMessage(hwnd, WM_MOUSEMOVE, 0, at);
+			PostMessage(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
+			PostMessage(hwnd, WM_LBUTTONUP, 0, at);
+		}
+	}
+	PostMessage(hwnd, WM_CLOSE, 0, 0);
 	return TRUE;
 }
 
