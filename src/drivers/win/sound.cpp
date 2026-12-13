@@ -36,6 +36,7 @@ static int bits;
 #undef min
 #undef max
 #include "oakra.h"
+#include "../../wave.h"
 
 OAKRA_Module_OutputDS *dsout;
 bool muteTurbo = true;
@@ -389,10 +390,25 @@ void win_SoundWriteData(int32 *buffer, int count) {
 
 HWND uug=0;
 
+// FCEUXK: AVI and WAV recordings never resample, so the sound rate is locked
+// while one runs (FCEUI_Sound refuses the change as well).
+static bool SoundRateLocked()
+{
+	return FCEUI_AviIsRecording() || FCEUI_WaveRecordRunning();
+}
+
+static void UpdateRateLock(HWND hwndDlg)
+{
+	const bool locked = SoundRateLocked();
+	EnableWindow(GetDlgItem(hwndDlg,COMBO_SOUND_RATE),!locked);
+	SetWindowText(hwndDlg,locked?"Sound Configuration - rate locked while recording AVI/WAV":"Sound Configuration");
+}
+
 static void UpdateSD(HWND hwndDlg)
 {
 	int t;
 
+	UpdateRateLock(hwndDlg);
 	CheckDlgButton(hwndDlg,CHECK_SOUND_ENABLED,soundo?BST_CHECKED:BST_UNCHECKED);
 	// The option formerly flagged by SO_SECONDARY can no longer be disabled.
 	// CheckDlgButton(hwndDlg,123,(soundoptions&SO_SECONDARY)?BST_CHECKED:BST_UNCHECKED);
@@ -507,6 +523,11 @@ INT_PTR CALLBACK SoundConCallB(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 case WM_NCRBUTTONDOWN:
 case WM_NCMBUTTONDOWN:
 case WM_NCLBUTTONDOWN:break;
+
+case WM_ACTIVATE:
+	if(LOWORD(wParam)!=WA_INACTIVE)
+		UpdateRateLock(hwndDlg);
+	break;
 
 case WM_INITDIALOG:
 	//Volume Trackbars--------------------------------------------------------------
@@ -628,7 +649,12 @@ case WM_COMMAND:
 				else if(tmp==2) tmp=44100;
 				else if(tmp==3) tmp=48000;
 				else tmp=96000;
-				if(tmp!=soundrate)
+				if(tmp!=soundrate && SoundRateLocked())
+				{
+					MessageBox(hwndDlg,"The sound rate cannot change while an AVI or WAV recording is running.","Sound Configuration",MB_OK|MB_ICONINFORMATION);
+					UpdateSD(hwndDlg);
+				}
+				else if(tmp!=soundrate)
 				{
 					soundrate=tmp;
 					if(soundrate<44100)

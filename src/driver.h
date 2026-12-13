@@ -156,7 +156,9 @@ void FCEUI_SetUserPalette(uint8 *pal, int nEntries);
 //Sets up sound code to render sound at the specified rate, in samples
 //per second.  Only sample rates of 44100, 48000, and 96000 are currently supported.
 //If "Rate" equals 0, sound is disabled.
-void FCEUI_Sound(int Rate);
+// Returns false (and keeps the old rate) for a rate change during AVI or WAV recording.
+bool FCEUI_Sound(int Rate);
+bool FCEUI_SoundRateChangeAllowed(int Rate);
 void FCEUI_SetSoundVolume(uint32 volume);
 void FCEUI_SetTriangleVolume(uint32 volume);
 void FCEUI_SetSquare1Volume(uint32 volume);
