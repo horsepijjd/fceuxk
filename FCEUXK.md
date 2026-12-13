@@ -14,8 +14,9 @@ The features come from two sibling projects by the same author: Snes9x++ (Kaille
 | Kaillera... | Open the Kaillera client |
 | Disconnect | End the current native or Kaillera game |
 | Send Chat | Open the chat prompt (same as the chat hotkey) |
+| Chat Window... | Open the separate Chat window (transcript and input line) |
 | Matterbridge... | Bridge chat to IRC, Discord and other services |
-| Automatic Movies and Chat... | Recording and on-screen chat options |
+| Automatic Movies and Chat... | Recording, on-screen chat and Chat window options |
 
 ## Native netplay
 
@@ -28,6 +29,8 @@ Open a ROM, then choose **Netplay > Network Play...**. The host picks **Host**, 
 - **Battery saves and states.** The host supplies the battery save at the start. **Start from current state** starts everyone from the host's current state. If everyone enables **Allow state transfer**, a state the host loads during play is loaded by every player at the same frame.
 - **Settings.** Settings that change emulation come from the host for the game and are restored afterwards: new or old PPU, region, overclocking, RAM initialization and seed, sprite limit and VS DIP switches. Cheats and Game Genie are off during an online game, and these settings cannot be changed until it ends. State loads through undo, the state recorder and autosave rewind are also refused.
 - **Save protection.** Only player 1 writes `.sav` and FDS saves. Other players keep the host's save in memory only. While a movie plays, saves are not written either.
+
+The Network Play window holds the session settings and the lobby (players, pings, delays, status, **Encryption...**, **Waiting games...**, **Connect**, **Start game**, **Disconnect**). Chat has its own window: the **Chat** window opens next to the game window when a session starts (lobby chat before the game, game chat during it), unless **Open the chat window automatically during netplay** is off. Closing either window keeps the session; **Disconnect** ends it.
 
 Peers must all run FCEUXK; stock FCEUX and VirtuaNES-K are refused with a message. Windows and Qt builds play together.
 
@@ -65,9 +68,11 @@ Press **T** (a mappable hotkey) or choose **Send Chat**. The prompt `>_` appears
 
 Offline, chat goes to the movie being recorded and to Matterbridge when it is enabled.
 
+**Netplay > Chat Window...** opens a separate, resizable window that can stay open during play. It shows the whole transcript: native netplay lobby and game chat, Kaillera game chat, Matterbridge lines, offline chat and information lines (marked *), and the chat recorded in a movie while it plays back. Type in its input line and press **Enter** or **Send**; the line goes where the >_ prompt would send it (lobby chat before a native game starts). Spectators can read but not send. Keys typed in the Chat window never reach the game or the hotkeys, even with background input on. **Esc** or the close button hides the window. During native netplay the window opens by itself (without taking the keyboard from the game) when **Open the chat window automatically during netplay** is on (the default; kChatWindow in ceux.cfg, SDL.FkChatWindow on Qt).
+
 ## Automatic movies
 
-**Automatic Movies and Chat...** has separate switches for offline play, native netplay and Kaillera, plus **Record chat** and **Show live chat on screen**. Movies are ordinary `.fm2` files in the movie folder, named after the game and the time. Online movies start from a savestate and carry:
+**Automatic Movies and Chat...** has separate switches for offline play, native netplay and Kaillera, plus **Record chat**, **Show live chat on screen** and **Open the chat window automatically during netplay**. Movies are ordinary `.fm2` files in the movie folder, named after the game and the time. Online movies start from a savestate and carry:
 
 - `comment author` with every player's name,
 - `comment kaillera server <name or address>` or `comment netplay <host address>`,
