@@ -1,4 +1,5 @@
 #include "emufile.h"
+#include "fceuxk/hooks.h"
 #include "version.h"
 #include "types.h"
 #include "utils/endian.h"
@@ -851,6 +852,14 @@ static void RedumpWholeMovieFile(bool justToggledRecording = false)
 		closeRecordingMovie();
 }
 
+// FCEUXK: rewrites the movie being recorded (header included), so header changes made after
+// recording started - chat subtitles, extra comments - reach the file.
+void FCEUMOV_RedumpRecordingMovie(void)
+{
+	if (movieMode == MOVIEMODE_RECORD && osRecordingMovie)
+		RedumpWholeMovieFile();
+}
+
 /// Stop movie playback.
 static void StopPlayback()
 {
@@ -1122,6 +1131,7 @@ bool FCEUI_LoadMovie(const char *fname, bool _read_only, int _pauseframe)
 	pauseframe = _pauseframe;
 	movie_readonly = _read_only;
 	movieMode = MOVIEMODE_PLAY;
+	FK_HookMoviePlaybackStarted(); // FCEUXK: save prevention
 	if (movieMode != MOVIEMODE_TASEDITOR)
 		currRerecordCount = currMovieData.rerecordCount;
 

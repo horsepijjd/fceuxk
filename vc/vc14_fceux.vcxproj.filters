@@ -13,6 +13,9 @@
     <Filter Include="drivers\common">
       <UniqueIdentifier>{4251322f-2a2d-4b6a-9bce-042361a39b04}</UniqueIdentifier>
     </Filter>
+    <Filter Include="fceuxk">
+      <UniqueIdentifier>{6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b}</UniqueIdentifier>
+    </Filter>
     <Filter Include="drivers\win">
       <UniqueIdentifier>{aa276048-3e0e-42b0-8562-278c052715a8}</UniqueIdentifier>
     </Filter>
@@ -688,6 +691,39 @@
     </ClCompile>
     <ClCompile Include="..\src\utils\unzip.cpp">
       <Filter>utils</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\sha256.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\romdb.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\fsutil.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\romcatalog.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\drivers\win\fk_core.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\session.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\chat.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\automovie.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\matterbridge.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\hooks.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\selftest.cpp">
+      <Filter>fceuxk</Filter>
     </ClCompile>
     <ClCompile Include="..\src\utils\xstring.cpp">
       <Filter>utils</Filter>
@@ -1541,6 +1577,45 @@
     <ClInclude Include="..\src\asm.h">
       <Filter>include files</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\fceuxk\sha256.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\romdb.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\fsutil.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\romcatalog.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\version.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\win\fk_core.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\win\fk_core_res.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\session.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\chat.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\automovie.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\matterbridge.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\hooks.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\selftest.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\cart.h">
       <Filter>include files</Filter>
     </ClInclude>
@@ -1678,6 +1753,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="..\src\drivers\win\fk_core.rc">
+      <Filter>fceuxk</Filter>
+    </ResourceCompile>
     <ResourceCompile Include="..\src\drivers\win\res.rc">
       <Filter>drivers\win</Filter>
     </ResourceCompile>

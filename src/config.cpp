@@ -3,6 +3,7 @@
 
 #include "types.h"
 #include "version.h"
+#include "fceuxk/version.h"
 #include "fceu.h"
 #include "driver.h"
 #include "utils/memory.h"
@@ -44,7 +45,7 @@ static std::string aboutString;
 const char *FCEUI_GetAboutString(void) 
 {
 	const char *aboutTemplate =
-		FCEU_NAME_AND_VERSION "\n\n"
+		FCEUXK_TITLE "\n\n"
 		"Administrators:\n"
 		"zeromus, feos\n"
 		"\n"

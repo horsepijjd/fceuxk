@@ -20,6 +20,9 @@
 */
 
 #include "types.h"
+#include "fceuxk/hooks.h"
+#include "fceuxk/session.h"
+#include "fceuxk/chat.h"
 #include "x6502.h"
 
 #include "fceu.h"
@@ -463,6 +466,13 @@ void FCEU_UpdateInput(void)
 		if (coinon2) coinon2--;
 		if (service) service--;
 	}
+	// FCEUXK: local pads are final here; online sessions replace joy[0..3].
+	if(!FCEUMOV_Mode(MOVIEMODE_PLAY))
+	{
+		FK_HookLocalInput(joy);
+		FK_SessionExchangeInput(joy);
+	}
+
 	#ifdef __FCEU_QNETWORK_ENABLE__
 	if (NetPlayActive())
 	{
@@ -1030,6 +1040,7 @@ struct EMUCMDTABLE FCEUI_CommandTable[]=
 	{ EMUCMD_TOOL_RAMSEARCHEQ,				EMUCMDTYPE_TOOL,	RamSearchOpEQ,					0, 0, "Ram Search - Equal",	  0},
 	{ EMUCMD_TOOL_RAMSEARCHNE,				EMUCMDTYPE_TOOL,	RamSearchOpNE,					0, 0, "Ram Search - Not Equal", 0},
 	{ EMUCMD_TOOL_TOGGLECHEATS,				EMUCMDTYPE_TOOL,	ToggleCheats,					0, 0, "Toggle Cheats", 0},
+	{ EMUCMD_FK_CHAT,						EMUCMDTYPE_MISC,	FK_ChatHotkey,					0, 0, "Chat", 0 },
 	{ EMUCMD_RERECORD_DISPLAY_TOGGLE,		EMUCMDTYPE_MISC,   FCEUI_MovieToggleRerecordDisplay,0, 0, "Toggle Rerecord Display", EMUCMDFLAG_TASEDITOR },
 
 	{ EMUCMD_TASEDITOR_REWIND,				EMUCMDTYPE_TASEDITOR,	TaseditorRewindOn,			TaseditorRewindOff, 0, "Frame Rewind", EMUCMDFLAG_TASEDITOR },
@@ -1059,6 +1070,10 @@ void FCEUI_HandleEmuCommands(TestCommandState* testfn)
 		// in TAS Editor mode forbid commands without EMUCMDFLAG_TASEDITOR flag
 		bool allow = true;
 		if(taseditor && !(FCEUI_CommandTable[i].flags & EMUCMDFLAG_TASEDITOR))
+			allow = false;
+		// FCEUXK: keys typed into the chat prompt are not hotkeys (key states are still tracked,
+		// so keys held when the prompt closes do not fire).
+		if(!FK_HookEmuCommandsAllowed())
 			allow = false;
 
 		if(allow)

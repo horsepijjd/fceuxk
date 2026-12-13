@@ -19,6 +19,7 @@
  */
 
 #include "types.h"
+#include "fceuxk/session.h"
 #include "x6502.h"
 #include "fceu.h"
 #include "input.h"
@@ -41,6 +42,8 @@ void FCEU_VSUniToggleDIP(int w) {
 		FCEU_DispMessage("Not Vs. System; toggle DIP switch.", 0);
 		return;
 	}
+	if (!FK_SettingsChangeAllowed())
+		return; // FCEUXK: DIP switches come from player 1 during online sessions
 	vsdip ^= 1 << w;
 	DIPS_howlong = 180;
 	FCEU_DispMessage("DIP switch %d is %s.", 0, w, vsdip & (1 << w) ? "on" : "off");

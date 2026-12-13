@@ -638,6 +638,48 @@ if (NOT MINIZIP_FOUND)
 	)
 endif()
 
+# FCEUXK portable core (src/fceuxk). The No-Intro ROM database (fceuxk/romdb.bin) is compiled
+# into a generated source; Win32 vcxproj builds embed it as a resource instead.
+set(FK_ROMDB_BIN ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb.bin)
+set(FK_ROMDB_CPP ${CMAKE_CURRENT_BINARY_DIR}/fk_romdb_blob.cpp)
+add_custom_command(OUTPUT ${FK_ROMDB_CPP}
+	COMMAND ${CMAKE_COMMAND} -DINPUT=${FK_ROMDB_BIN} -DOUTPUT=${FK_ROMDB_CPP}
+		-P ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb_embed.cmake
+	DEPENDS ${FK_ROMDB_BIN} ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb_embed.cmake
+	COMMENT "Embedding the FCEUXK ROM database")
+
+set(SRC_FCEUXK
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/sha256.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/fsutil.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romcatalog.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/session.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/chat.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/automovie.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/matterbridge.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/hooks.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/selftest.cpp
+	${FK_ROMDB_CPP}
+)
+list(APPEND SRC_CORE ${SRC_FCEUXK})
+
+# FCEUXK Matterbridge chat bridge: WinHTTP on Windows, libcurl elsewhere (optional).
+set(FK_MATTERBRIDGE_LIBS "")
+if (WIN32)
+	set(FK_MATTERBRIDGE_LIBS winhttp)
+	message(STATUS "FCEUXK Matterbridge: WinHTTP")
+else()
+	find_package(CURL QUIET)
+	if (CURL_FOUND)
+		message(STATUS "FCEUXK Matterbridge: libcurl ${CURL_VERSION_STRING}")
+		add_definitions(-DFCEUXK_HAVE_CURL)
+		include_directories(${CURL_INCLUDE_DIRS})
+		set(FK_MATTERBRIDGE_LIBS ${CURL_LIBRARIES})
+	else()
+		message(STATUS "FCEUXK Matterbridge: libcurl not found, Matterbridge support is disabled")
+	endif()
+endif()
+
 set(SRC_DRIVERS_COMMON
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/common/args.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/common/cheat.cpp
@@ -878,6 +920,7 @@ target_link_libraries( ${APP_NAME}
 	${MINIZIP_LDFLAGS} ${ZLIB_LIBRARIES} ${LIBARCHIVE_LDFLAGS}
 	${LUA_LDFLAGS} ${X264_LDFLAGS} ${X265_LDFLAGS} ${LIBAV_LDFLAGS}
  	${SYS_LIBS}
+	${FK_MATTERBRIDGE_LIBS}
 )
 
 if (FCEU_TEST_SERVER)

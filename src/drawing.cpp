@@ -449,6 +449,12 @@ static int FixJoedChar(uint8 ch)
 
 char target[64][256];
 
+// FCEUXK: pixel width of one character in the message font (for chat line wrapping).
+int DrawTextCharWidth(uint8 ch)
+{
+	return Font6x7[FixJoedChar(ch) * 8];
+}
+
 void DrawTextTransWH(uint8 *dest, int width, uint8 *textmsg, uint8 fgcolor, int max_w, int max_h, int border)
 {
 	int beginx=2, x=beginx;

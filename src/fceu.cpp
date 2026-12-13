@@ -19,6 +19,8 @@
  */
 
 #include "types.h"
+#include "fceuxk/hooks.h"
+#include "fceuxk/session.h"
 #include "x6502.h"
 #include "fceu.h"
 #include "ppu.h"
@@ -145,6 +147,8 @@ FCEUGI::~FCEUGI()
 }
 
 void FCEU_TogglePPU(void) {
+	if (!FK_SettingsChangeAllowed())
+		return; // FCEUXK: synchronized during online sessions
 	newppu ^= 1;
 	if (newppu) {
 		FCEU_DispMessage("New PPU loaded", 0);
@@ -200,7 +204,11 @@ static void FCEU_CloseGame(void)
 				FCEU_FlushGameCheats(0, 0);
 		}
 
+		FK_HookGameClosing(); // FCEUXK: ends the session, closes automatic movies
+
 		GameInterface(GI_CLOSE);
+
+		FK_HookGameClosed(); // FCEUXK: clears save prevention for the next game
 
 		FCEU_BoardClearControls();
 
@@ -575,6 +583,7 @@ FCEUGI *FCEUI_LoadGameVirtual(const char *name, int OverwriteVidMode, bool silen
 		if (FrozenAddressCount)
 			FCEU_DispMessage("%d cheats active", 0, FrozenAddressCount);
 #endif
+		FK_HookGameLoaded(); // FCEUXK
 	}
 	else {
 		if (!silent)
@@ -698,6 +707,7 @@ void FCEUI_Kill(void) {
 	#ifdef _S9XLUA_H
 	FCEU_LuaStop();
 	#endif
+	FK_HookShutdown(); // FCEUXK
 	FCEU_KillVirtualVideo();
 	FCEU_KillGenie();
 	FreeBuffers();
@@ -790,6 +800,8 @@ void FCEUI_Emulate(uint8 **pXBuf, int32 **SoundBuf, int32 *SoundBufSize, int ski
 	int ssize;
 
 	JustFrameAdvanced = false;
+
+	FK_HookPoll(); // FCEUXK: chat, Matterbridge, automatic movies (runs while paused too)
 
 	FCEU_StateRecorderPollPauseState();
 
@@ -1072,7 +1084,8 @@ void PowerNES(void) {
 
 	//reseed random, unless we're in a movie
 	extern int disableBatteryLoading;
-	if(FCEUMOV_Mode(MOVIEMODE_INACTIVE) && !disableBatteryLoading)
+	// FCEUXK: online sessions keep player 1's seed so every peer powers on identically.
+	if(FCEUMOV_Mode(MOVIEMODE_INACTIVE) && !disableBatteryLoading && !FK_SessionActive())
 	{
 		RAMInitSeed = rand() ^ (u32)xoroshiro128plus_next();
 	}
@@ -1240,6 +1253,13 @@ int  FCEUI_GetRegion(void)
 
 void FCEUI_SetRegion(int region, int notify) 
 {
+	if (region != FCEUI_GetRegion() && !FK_SettingsChangeAllowed())
+	{
+#ifdef __WIN_DRIVER__
+		UpdateCheckedMenuItems();
+#endif
+		return; // FCEUXK: synchronized during online sessions
+	}
 	switch (region) {
 		case 0: // NTSC
 			normalscanlines = 240;
@@ -1287,6 +1307,8 @@ void FCEUI_SetRegion(int region, int notify)
 
 //Enable or disable Game Genie option.
 void FCEUI_SetGameGenie(bool a) {
+	if ((FSettings.GameGenie != 0) != a && !FK_SettingsChangeAllowed())
+		return; // FCEUXK: Game Genie is off during online sessions
 	FSettings.GameGenie = a;
 }
 
@@ -1439,6 +1461,9 @@ int FCEU_TextScanlineOffsetFromBottom(int y) {
 }
 
 bool FCEU_IsValidUI(EFCEUI ui) {
+	if (!FK_SessionAllowsUI(ui))
+		return false; // FCEUXK: online session policy
+
 	if (FCEU_HardcoreActive())
 	{
 		switch (ui) {

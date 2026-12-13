@@ -22,6 +22,7 @@
 /// \brief This file contains all code for coordinating the mapping in of the address space external to the NES.
 
 #include "types.h"
+#include "fceuxk/session.h"
 #include "fceu.h"
 #include "ppu.h"
 #include "driver.h"
@@ -538,6 +539,12 @@ void FCEU_GeniePower(void) {
 
 void FCEU_SaveGameSave(CartInfo *LocalHWInfo)
 {
+	// FCEUXK: never overwrite the user's save with someone else's (netplay, movies).
+	if (LocalHWInfo->battery && !LocalHWInfo->SaveGame.empty() && FK_SaveBlocked())
+	{
+		FCEU_printf("Battery save not written: %s.\n", FK_SaveBlockedReason());
+		return;
+	}
 	if (LocalHWInfo->battery && !LocalHWInfo->SaveGame.empty())
 	{
 		FILE *sp;

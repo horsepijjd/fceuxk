@@ -105,6 +105,8 @@ bool FCEUMOV_ReadState(EMUFILE* is, uint32 size);
 void FCEUMOV_PreLoad();
 bool FCEUMOV_PostLoad();
 void FCEUMOV_IncrementRerecordCount();
+// FCEUXK: rewrite the whole movie file being recorded (header changes, chat subtitles).
+void FCEUMOV_RedumpRecordingMovie(void);
 
 bool FCEUMOV_FromPoweron();
 

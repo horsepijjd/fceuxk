@@ -19,6 +19,7 @@
 */
 
 #include "types.h"
+#include "fceuxk/hooks.h"
 #include "video.h"
 #include "fceu.h"
 #include "file.h"
@@ -277,6 +278,7 @@ void FCEU_PutImage(void)
 		FCEU_DrawRecordingStatus(XBuf);
 		FCEU_DrawPauseCountDown(XBuf);
 		ShowFPS();
+		FK_HookDraw(XBuf); // FCEUXK: chat lines and the >_ prompt (after AVI capture)
 	}
 
 	if(FCEUD_ShouldDrawInputAids())

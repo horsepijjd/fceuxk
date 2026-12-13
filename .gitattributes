@@ -1,0 +1,3 @@
+# FCEUXK: shell scripts must keep LF endings; the ROM database is binary.
+*.sh text eol=lf
+src/fceuxk/romdb.bin binary

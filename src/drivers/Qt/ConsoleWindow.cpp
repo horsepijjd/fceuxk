@@ -61,6 +61,7 @@
 #include "../../cheat.h"
 #include "../../profiler.h"
 #include "../../version.h"
+#include "../../fceuxk/version.h"
 #include "../../video.h"
 #include "common/os_utils.h"
 #include "utils/timeStamp.h"
@@ -284,7 +285,7 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 		}
 	}
 
-	setWindowTitle( tr(FCEU_NAME_AND_VERSION) );
+	setWindowTitle( tr(FCEUXK_TITLE) );
 	setWindowIcon(QIcon(":fceux1.png"));
 	setAcceptDrops(true);
 
