@@ -1,0 +1,186 @@
+<#
+.SYNOPSIS
+End-to-end Kaillera test: 1-4 FCEUXK processes play one game through a fake kailleraclient.dll.
+
+.DESCRIPTION
+Builds tests/fceuxk/kaillera_fixture.cpp as kailleraclient.dll (MSVC from Visual Studio 2019),
+then for each player count makes one scratch folder per player (copy of the executable, the
+fixture DLL, the same test ROM, a different battery save and n02.ini nick per player) and runs:
+  1. Netplay > Kaillera... in every process: the fixture starts the game (players 1..N).
+  2. Startup sync: names, player 1's settings and battery, power cycle, automatic movie.
+  3. Pseudo-random input on every player for a few seconds (FCEUXK_KAILLERA_TEST_INPUT).
+  4. Player 1 saves and loads a state: runtime savestate transfer, new movie segment.
+  5. The last player types a chat line through the >_ prompt.
+  6. Player 1 leaves (Netplay > Disconnect), the others continue; then every window is closed
+     while the client window is still open (deferred exit).
+Checks: per-frame RAM+battery CRCs (FCEUXK_KAILLERA_TRACE) are identical on every player except
+while a savestate is in flight; movie headers carry "author Name1, ..." and
+"kaillera server <n02.ini ip>"; the chat line is a subtitle in every player's movie; every port
+has input in the movie; players 2..N never wrote player 1's save to their .sav file.
+Exit code 0 = passed.
+#>
+param(
+	[string]$Exe = (Join-Path $PSScriptRoot '..\..\vc\x64\Release\fceux64.exe'),
+	[ValidateSet('x64', 'x86')]
+	[string]$Arch = 'x64',
+	[int[]]$Players = @(1, 2, 3, 4),
+	[string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'fceuxk-kaillera-e2e'),
+	[string]$VS2019 = 'C:\Program Files (x86)\Microsoft Visual Studio\2019\Professional'
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'kaillera_common.ps1')
+$fails = 0
+function Check([bool]$ok, [string]$what) { if ($ok) { "PASS: $what" } else { "FAIL: $what"; $script:fails++ } }
+
+$Exe = (Resolve-Path $Exe).Path
+if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
+$null = New-Item -ItemType Directory -Path (Join-Path $OutDir 'fixture')
+
+# ---- build the fixture DLL -----------------------------------------------------------------
+$fixtureDll = Join-Path $OutDir 'fixture\kailleraclient.dll'
+$src = (Resolve-Path (Join-Path $PSScriptRoot 'kaillera_fixture.cpp')).Path
+$vcvars = Join-Path $VS2019 'VC\Auxiliary\Build\vcvarsall.bat'
+$cmd = "`"$vcvars`" $Arch >nul 2>nul && cl /nologo /EHsc /O2 /LD /MT `"$src`" /Fe`"$fixtureDll`" /Fo`"$OutDir\fixture\\`" user32.lib"
+cmd /c $cmd | Out-Host
+if (-not (Test-Path $fixtureDll)) { throw 'Could not build the Kaillera fixture DLL.' }
+
+$serverIp = '10.0.0.1:27888'
+
+function Read-Trace([string]$path) {
+	$frames = @{}
+	$marks = New-Object System.Collections.Generic.List[object]
+	foreach ($line in [IO.File]::ReadAllLines($path)) {
+		$f = $line.Split(' ')
+		if ($f[0] -eq 'F') { $frames[[int]$f[1]] = $f[2] } else { $marks.Add(@($f[0], [int]$f[1])) }
+	}
+	return @{ Frames = $frames; Marks = $marks }
+}
+
+function Movie-Ports([string]$text) {
+	# Input lines: |commands|port0|port1|port2|port3|
+	$seen = @(0, 0, 0, 0)
+	foreach ($m in [regex]::Matches($text, '(?m)^\|\d+\|([^|\r\n]*)\|([^|\r\n]*)\|([^|\r\n]*)\|?([^|\r\n]*)')) {
+		for ($i = 0; $i -lt 4; $i++) { if ($m.Groups[$i + 1].Value -match '[A-Z]') { $seen[$i]++ } }
+	}
+	return $seen
+}
+
+function Run-Game([int]$n) {
+	$tag = "$n player" + $(if ($n -gt 1) { 's' } else { '' }) + ': '
+	$session = "fk$n" + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+	$clients = @()
+	for ($i = 1; $i -le $n; $i++) {
+		$dir = Join-Path $OutDir "n$n\p$i"
+		$testExe = New-KailleraTestDir $Exe $dir
+		Copy-Item $fixtureDll (Join-Path $dir 'kailleraclient.dll') -Force
+		$rom = Join-Path $dir 'roms\Kaillera Test.nes'
+		[IO.File]::WriteAllBytes($rom, (New-KailleraTestRom 7))
+		$sav = New-Object byte[] 8192
+		for ($k = 0; $k -lt $sav.Length; $k++) { $sav[$k] = [byte](($i * 17 + $k) -band 0xFF) }
+		[IO.File]::WriteAllBytes((Join-Path $dir 'sav\Kaillera Test.sav'), $sav)
+		Set-Content -Encoding ASCII -Path (Join-Path $dir 'n02.ini') -Value @('[kaillera]', "ip=$serverIp", "nick=Name$i")
+		$env:FKFIX_SESSION = $session; $env:FKFIX_PLAYER = "$i"; $env:FKFIX_PLAYERS = "$n"; $env:FKFIX_DELAY = '3'
+		$env:FKFIX_GAME = 'Kaillera Test'; $env:FKFIX_LOG = Join-Path $dir 'fixture.log'
+		$env:FCEUXK_KAILLERA_TRACE = Join-Path $dir 'trace.txt'; $env:FCEUXK_KAILLERA_TEST_INPUT = "$($i * 7919 + $n)"
+		try { $p = Start-Fceuxk $testExe $rom $dir }
+		finally { Remove-Item Env:FKFIX_*, Env:FCEUXK_KAILLERA_TRACE, Env:FCEUXK_KAILLERA_TEST_INPUT -ErrorAction SilentlyContinue }
+		$clients += @{ Dir = $dir; Process = $p; Sav = $sav; Trace = (Join-Path $dir 'trace.txt'); Player = $i }
+	}
+	Start-Sleep -Seconds 2
+	foreach ($c in $clients) { [void][FkKUser32]::PostMessage($c.Process.MainWindowHandle, $WM_COMMAND, [IntPtr]$ID_FK_KAILLERA, [IntPtr]::Zero) }
+
+	$started = $true
+	foreach ($c in $clients) { $started = $started -and (Wait-File $c.Trace '(?m)^P ' 60) }
+	Check $started ($tag + 'startup synchronization finished on every player')
+	if ($started) {
+		Start-Sleep -Seconds 4
+		# Runtime savestate transfer from player 1.
+		$host1 = $clients[0].Process.MainWindowHandle
+		[void][FkKUser32]::PostMessage($host1, $WM_COMMAND, [IntPtr]$MENU_SAVESTATE, [IntPtr]::Zero)
+		Start-Sleep -Seconds 1
+		[void][FkKUser32]::PostMessage($host1, $WM_COMMAND, [IntPtr]$MENU_LOADSTATE, [IntPtr]::Zero)
+		$transferred = $true
+		foreach ($c in $clients) { $transferred = $transferred -and (Wait-File $c.Trace '(?ms)^P .*^S .*^P ' 60) }
+		Check $transferred ($tag + 'savestate transfer finished on every player')
+		Start-Sleep -Seconds 2
+		# Chat from the last player through the prompt.
+		$talker = $clients[$n - 1].Process.MainWindowHandle
+		[void][FkKUser32]::PostMessage($talker, $WM_COMMAND, [IntPtr]$ID_FK_SEND_CHAT, [IntPtr]::Zero)
+		Start-Sleep -Milliseconds 400
+		foreach ($ch in [char[]]"hello from p$n") { [void][FkKUser32]::PostMessage($talker, $WM_CHAR, [IntPtr][int]$ch, [IntPtr]0x00010001) }
+		[void][FkKUser32]::PostMessage($talker, $WM_KEYDOWN, [IntPtr]0x0D, [IntPtr]0x001C0001)
+		Start-Sleep -Seconds 4
+		# Player 1 leaves; the others keep playing.
+		[void][FkKUser32]::PostMessage($host1, $WM_COMMAND, [IntPtr]$ID_FK_DISCONNECT, [IntPtr]::Zero)
+		Start-Sleep -Seconds 3
+	}
+	foreach ($c in $clients) { [void][FkKUser32]::PostMessage($c.Process.MainWindowHandle, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) }
+	$exited = $true
+	foreach ($c in $clients) {
+		if (-not $c.Process.WaitForExit(40000)) { $exited = $false; $c.Process.Kill() }
+	}
+	Check $exited ($tag + 'every FCEUXK exited (the client window closed first)')
+	if (-not $started) { return }
+
+	# ---- traces: emulation identical on every player ----
+	$traces = @($clients | ForEach-Object { Read-Trace $_.Trace })
+	$marks = $traces[0].Marks
+	"$tag" + 'player 1 marks: ' + (($marks | ForEach-Object { $_[0] + $_[1] }) -join ' ')
+	$transfer = $marks | Where-Object { $_[0] -eq 'S' -and $_[1] -gt 0 } | Select-Object -First 1
+	$resume = if ($transfer) { $marks | Where-Object { $_[0] -eq 'P' -and $_[1] -ge $transfer[1] } | Select-Object -First 1 } else { $null }
+	$sameMarks = $true
+	for ($k = 1; $k -lt $n; $k++) {
+		$a = ($traces[0].Marks | Where-Object { $_[0] -ne 'E' } | ForEach-Object { $_[0] + $_[1] }) -join ' '
+		$b = ($traces[$k].Marks | Where-Object { $_[0] -ne 'E' } | Select-Object -First ($traces[0].Marks.Count - 1) | ForEach-Object { $_[0] + $_[1] }) -join ' '
+		if ($a -ne $b) { $sameMarks = $false; "player $($k + 1) marks: $b" }
+	}
+	Check $sameMarks ($tag + 'startup and transfer happen at the same frame on every player')
+	$compared = 0; $bad = 0; $window = 0
+	$last = ($traces[0].Frames.Keys | Measure-Object -Maximum).Maximum
+	for ($f = 0; $f -le $last; $f++) {
+		$ref = $traces[0].Frames[$f]
+		if (-not $ref) { continue }
+		for ($k = 1; $k -lt $n; $k++) {
+			$v = $traces[$k].Frames[$f]
+			if (-not $v) { continue }
+			$compared++
+			if ($v -ne $ref) {
+				if ($transfer -and $resume -and $f -ge $transfer[1] - 12 -and $f -le $resume[1]) { $window++ } else { $bad++; if ($bad -le 5) { "mismatch at frame $f player $($k + 1): $v vs $ref" } }
+			}
+		}
+	}
+	"$tag$compared frame comparisons, $window differences while player 1's state was in flight"
+	Check ($last -gt 300) ($tag + "player 1 emulated $last frames")
+	Check ($n -eq 1 -or $compared -gt 300) ($tag + 'frames compared across players')
+	Check ($bad -eq 0) ($tag + 'RAM and battery identical on every player for every frame')
+
+	# ---- movies ----
+	$authors = (1..$n | ForEach-Object { "Name$_" }) -join ', '
+	foreach ($c in $clients) {
+		$who = $tag + "player $($c.Player) "
+		$movies = @(Get-ChildItem (Join-Path $c.Dir 'movies') -Filter '*kaillera*.fm2' | Sort-Object Name)
+		Check ($movies.Count -ge 2) ($who + "recorded $($movies.Count) Kaillera movie segments")
+		$all = ($movies | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+		if ($movies.Count -ge 1) {
+			$first = [IO.File]::ReadAllText($movies[0].FullName)
+			Check ($first -match "(?m)^comment author $([regex]::Escape($authors))\r?$") ($who + "movie authors '$authors'")
+			Check ($first -match "(?m)^comment kaillera server $([regex]::Escape($serverIp))\r?$") ($who + 'movie server comment')
+		}
+		Check ($all -match "(?m)^subtitle \d+ Name$n`: hello from p$n\r?$") ($who + 'chat line recorded as a subtitle')
+		$ports = Movie-Ports $all
+		$expect = $true
+		for ($k = 0; $k -lt $n; $k++) { if ($ports[$k] -eq 0) { $expect = $false } }
+		Check $expect ($who + 'input of every player in the movie (' + ($ports[0..($n - 1)] -join '/') + ' frames with buttons)')
+		if ($c.Player -gt 1) {
+			$now = [IO.File]::ReadAllBytes((Join-Path $c.Dir 'sav\Kaillera Test.sav'))
+			Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($c.Sav)) ($who + 'own .sav untouched (player 1''s save stayed in memory)')
+		}
+		$log = Get-Content -Raw (Join-Path $c.Dir 'fixture.log')
+		Check ($log -match '(?m)^app: FCEUXK 0\.1\r?$') ($who + 'appName FCEUXK 0.1 given to the client')
+		Check ($log -match 'gameCallback returned') ($who + 'gameCallback returned')
+		if ($c.Player -gt 1) { Check ($log -match 'player 1 dropped') ($who + 'saw player 1 leave') }
+	}
+}
+
+foreach ($n in $Players) { Run-Game $n }
+if ($fails) { "FAILED ($fails)"; exit 1 } else { 'ALL PASSED'; exit 0 }
