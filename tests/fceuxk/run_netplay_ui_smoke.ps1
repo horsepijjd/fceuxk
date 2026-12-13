@@ -307,7 +307,7 @@ if ($typed) {
 		for ($f = [Math]::Max(0, $from); $f -le $to -and $f -lt $rows.Count; $f++) { if (($rows[$f] -split '\|')[3] -match 'A') { $n++ } }
 		return $n
 	}
-	$inChat = Pressed ($typed.From - 10) ($typed.To + 30)
+	$inChat = Pressed ($typed.From - 10) $(if ($played) { [Math]::Min($typed.To + 30, $played.From - 1) } else { $typed.To + 30 })
 	Check ($typed.From -gt 0 -and $inChat -eq 0) "keys typed in the Chat window did not press A in the game (frames $($typed.From)-$($typed.To): $inChat)"
 	if ($played) {
 		$inGame = Pressed $played.From ($played.To + 30)

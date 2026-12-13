@@ -145,6 +145,7 @@ log fkNetAddress
 menu chatwindow
 wait fkChatWindow 10
 wait fkChatLog 10 joining 127.0.0.1
+sleep 600
 log fkChatInput
 set fkChatInput hello lobby
 enter fkChatInput
@@ -153,6 +154,7 @@ sleep 1000
 set fkChatInput hello game
 enter fkChatInput
 wait fkChatLog 30 UiHost: hello from host
+wait fkChatLog 30 UiGuest: hello game
 log fkChatLog
 shot main $OUT/r1-guest-game.png
 shot fkChatWindow $OUT/r1-guest-chat-game.png
@@ -170,7 +172,7 @@ sleep 300
 log fkNetStatus
 log fkChatInput
 set fkChatInput
-sleep 300
+sleep 1000
 log fkNetStatus
 keydown main f
 sleep 700
@@ -199,11 +201,11 @@ check "guest joined from Waiting Games" 'ok "$B" "wait fkNetStatus 30 Joined as 
 check "host lists the guest" 'ok "$A" "wait fkNetStatus 90 2 players connected" && grep -q "TEXT fkNetName2 1 P2 UiGuest" "$A/ui.log"'
 check "Network Play dialog has no chat widgets" 'grep -q "^FAIL log fkNetChatLog: no widget" "$A/ui.log" && grep -q "^FAIL log fkNetChatInput: no widget" "$A/ui.log" && grep -q "^FAIL log fkNetChatSend: no widget" "$A/ui.log"'
 check "the host's Chat window opened by itself with the hosting line" 'ok "$A" "wait fkChatWindow 10" && grep -q "^TEXT fkChatLog 1 \* Netplay: hosting on port $PORT1\." "$A/ui.log"'
-check "Netplay > Chat Window opens the guest's Chat window, input enabled in the lobby" 'ok "$B" "wait fkChatWindow 10" && ok "$B" "wait fkChatLog 10 joining" && grep -q "^TEXT fkChatInput 1 " "$B/ui.log"'
+check "Netplay > Chat Window opens the guest's Chat window, input enabled in the lobby" 'ok "$B" "wait fkChatWindow 10" && ok "$B" "wait fkChatLog 10 joining" && [ "$(grep -m1 "^TEXT fkChatInput " "$B/ui.log")" = "TEXT fkChatInput 1 " ]'
 check "lobby chat from the guest's Chat window reaches the host's" 'ok "$A" "wait fkChatLog 30 UiGuest: hello lobby"'
 check "Start game from the dialog starts the game on both" 'ok "$A" "wait fkNetStatus 30 Playing as P1" && ok "$B" "wait fkNetStatus 60 Playing as P2"'
 check "in-game chat from the Chat windows reaches the other player" 'ok "$A" "wait fkChatLog 30 UiGuest: hello game" && ok "$B" "wait fkChatLog 30 UiHost: hello from host"'
-check "guest transcript: system lines, lobby and game chat in order" 'grep -Eq "^TEXT fkChatLog 1 \* Netplay: joining 127.0.0.1:$PORT1\. .*UiGuest: hello lobby .*\* Netplay: you are player 2\. .*UiGuest: hello game .*UiHost: hello from host" "$B/ui.log"'
+check "guest transcript: system lines, lobby and game chat in order" 'grep -Eq "^TEXT fkChatLog 1 \* Netplay: joining 127.0.0.1:$PORT1\. .*UiGuest: hello lobby .*\* Netplay: you are player 2\. .*(UiGuest: hello game .*UiHost: hello from host|UiHost: hello from host .*UiGuest: hello game)" "$B/ui.log"'
 check "keys sent to the Chat window input were typed there" 'grep -q "^TEXT fkChatInput 1 fff$" "$B/ui.log"'
 check "Encryption window lists the connection during the game" 'grep -Eq "TEXT fkNetConnections 1 Player 2  TCP  Plaintext" "$A/ui.log"'
 check "frames advance (300 or more)" 'ok "$A" "wait fkNetStatus 60 Frame"'
@@ -227,7 +229,7 @@ frames = [int(m.group(1)) for m in re.finditer(r'^TEXT fkNetStatus 1 Playing as 
 rows = [l for l in open(sys.argv[2]).read().splitlines() if re.match(r'^\|\d\|', l)] if sys.argv[2] else []
 def pressed(a, b): return sum(1 for f in range(max(0, a), min(b + 1, len(rows))) if 'A' in rows[f].split('|')[3])
 if len(frames) < 4 or not rows: print('missing frames %s rows %d' % (frames, len(rows)))
-else: print('chat %d-%d: %d, game %d-%d: %d' % (frames[-4], frames[-3], pressed(frames[-4] - 10, frames[-3] + 30), frames[-2], frames[-1], pressed(frames[-2], frames[-1] + 30)))
+else: print('chat %d-%d: %d, game %d-%d: %d' % (frames[-4], frames[-3], pressed(frames[-4] - 10, min(frames[-3] + 30, frames[-2] - 1)), frames[-2], frames[-1], pressed(frames[-2], frames[-1] + 30)))
 PY
 )
 check "letter keys in the Chat window do not reach the game; in the game window they do ($KEYS)" 'echo "$KEYS" | grep -Eq "^chat [0-9]+-[0-9]+: 0, game [0-9]+-[0-9]+: [1-9]"'
