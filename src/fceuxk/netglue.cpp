@@ -563,13 +563,7 @@ void BeginGame()
 	FK_AutoMovieStart();
 	g.stage = kRunning;
 	if (TestActive())
-	{
-		const LobbyInfo lobby = g.session->GetLobby();
-		for (size_t i = 0; i < lobby.connections.size(); i++)
-			TestLog("GAMECONNECTION %s %s %s\n", lobby.connections[i].label.c_str(), lobby.connections[i].transport.c_str(),
-				lobby.connections[i].security.c_str());
 		TestOnGameStarted();
-	}
 	if (info.spectator)
 		FK_ChatSystem("Netplay: spectating.");
 	else
@@ -1177,6 +1171,14 @@ void TestOnConfirmed(const ConfirmedFrame &frame)
 	if (!frame.state.empty())
 		TestLog("STATELOAD %u\n", f);
 	t.lastLogged = f;
+	if (f == 300 && g.session)
+	{
+		// The connection report once the game connections are in place.
+		const LobbyInfo lobby = g.session->GetLobby();
+		for (size_t i = 0; i < lobby.connections.size(); i++)
+			TestLog("GAMECONNECTION %s %s %s\n", lobby.connections[i].label.c_str(), lobby.connections[i].transport.c_str(),
+				lobby.connections[i].security.c_str());
+	}
 	// Chat: each player says something once.
 	if (!g.spectator && g.selfSlot >= 0 && f == 100u + 20u * (uint32_t)g.selfSlot)
 	{
