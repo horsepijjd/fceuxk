@@ -85,7 +85,13 @@ function Start-Qt {
 	$cmd = "$QtEnv unset WAYLAND_DISPLAY; xvfb-run -a -s '-screen 0 1200x900x24' python3 $py $QtExe $wd $($parts[0]) $($parts[1]) > $wd.log 2>&1"
 	Start-Process -WindowStyle Hidden -FilePath wsl.exe -ArgumentList '-e', 'bash', '-c', ('"' + $cmd + '"') | Out-Null
 }
-if ($QtRole -eq 'host') { Start-Qt; Start-Sleep 8 }
+if ($QtRole -eq 'host') {
+	Start-Qt
+	# wait until the Qt host listens on its UDP port
+	$end = (Get-Date).AddSeconds(90)
+	while ((Get-Date) -lt $end -and -not ((wsl -e bash -c "ss -uln | grep -c ': '") | Select-Object -Last 1 | Where-Object { [int]$_ -gt 0 })) { Start-Sleep 1 }
+	Start-Sleep 2
+}
 
 $env:FCEUXK_KAILLERA_TIMING = Join-Path $dir 'timing.txt'; $env:FCEUXK_KAILLERA_TRACE = $win.Trace; $env:FCEUXK_KAILLERA_TEST_INPUT = '15838'
 try { $win.Process = Start-Fceuxk $testExe $rom $dir }
@@ -98,8 +104,12 @@ Check (Wait-UiWindow 'n02.p2p' 20) 'Win32 client in peer-to-peer mode'
 Start-Sleep 1
 $room = '^(P2P|Connected to|Kaillera Test)'
 if ($QtRole -eq 'host') {
-	Ui click 'n02.p2p' 422 118   # Connect to [p2p] ip=
-	Check (Wait-UiWindow '(Connected to|Kaillera Test)' 20) "Win32 guest connected to the Qt host $peer"
+	$ok = $false
+	for ($try = 0; $try -lt 3 -and -not $ok; $try++) {
+		Ui click 'n02.p2p' 422 118   # Connect to [p2p] ip=
+		$ok = Wait-UiWindow '(Connected to|Kaillera Test)' 20
+	}
+	Check $ok "Win32 guest connected to the Qt host $peer"
 	Start-Sleep 3
 	Ui click $room 404 46   # ready
 } else {
