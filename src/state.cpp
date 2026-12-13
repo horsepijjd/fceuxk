@@ -77,6 +77,7 @@ static constexpr int MaxSaveStateBank = MAX_SAVE_STATE_SLOTS / 10;
 static int saveStateBank=0;
 static int saveStateStatus[10];
 static int stateShow=0;
+bool FK_StateSlotsShowing(void) { return stateShow != 0; } // FCEUXK: chat layout
 
 //tells the save system innards that we're loading the old format
 bool FCEU_state_loading_old_format = false;

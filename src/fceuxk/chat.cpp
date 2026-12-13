@@ -13,6 +13,7 @@
 #include "../video.h"
 #include "../palette.h"
 #include "../movie.h"
+#include "../input.h"
 
 #include <chrono>
 #include <deque>
@@ -22,13 +23,17 @@
 
 void FCEUMOV_RedumpRecordingMovie(void);   // movie.cpp (FCEUXK)
 int DrawTextCharWidth(uint8 ch);           // drawing.cpp (FCEUXK)
+bool FK_StateSlotsShowing(void);           // state.cpp (FCEUXK)
+extern int frame_display, rerecord_display; // movie.cpp
 
 namespace
 {
 const int kLineLife = 600;       // drawn frames a chat line stays (~10 s)
 const int kFadeFrames = 40;
 const size_t kMaxLines = 6;
-const int kTextWidth = 248;      // pixels available for one line
+// Pixels for one line. The NES picture is 256 wide; clipped sides hide 8 pixels on each edge and the
+// movie play/record icon sits at the right edge of the bottom rows, so lines stop short of both.
+const int kTextWidth = 212;
 const int kFlushDelayMs = 2000;  // rewrite the movie this long after the last chat line
 
 struct Line
@@ -129,7 +134,8 @@ void Wrap(const std::string &text, int width, std::vector<std::string> &out)
 void Show(const std::string &utf8)
 {
 	std::vector<std::string> wrapped;
-	Wrap(Displayable(utf8), kTextWidth, wrapped);
+	// Continuation lines are indented by two spaces, so wrap with room for the indent.
+	Wrap(Displayable(utf8), kTextWidth - TextWidth("  "), wrapped);
 	for (size_t i = 0; i < wrapped.size(); i++)
 	{
 		Line l;
@@ -364,9 +370,60 @@ void FK_ChatDraw(uint8_t *XBuf)
 			lines[i].age++;
 	}
 
-	// Newest line lowest, just above FCEUX's own message line (20 lines from the bottom).
-	int row = 0;
-	for (size_t i = lines.size(); i-- > 0 && row < (int)kMaxLines;)
+	// Layout, in scanlines from the bottom of the picture (FCEU_TextScanlineOffsetFromBottom). Text drawn
+	// at y fills a box over rows y-11 .. y-1, so text at least 11 apart never overlaps. FCEUX's own
+	// bottom-left overlays keep their places and chat is stacked around them:
+	//   0..9 input display, 9..19 messages (always kept free), 19..29 frame counter,
+	//   29..39 lag counter, 39..49 rerecord count, 19..36 save slot row, 205..215 movie subtitles.
+	struct Band { int low, high; };
+	Band reserved[8];
+	int reservedCount = 0;
+	reserved[reservedCount++] = Band{9, 19};
+	if (input_display) reserved[reservedCount++] = Band{0, 9};
+	if (frame_display) reserved[reservedCount++] = Band{19, 29};
+	if (lagCounterDisplay) reserved[reservedCount++] = Band{29, 39};
+	if (rerecord_display && !FCEUMOV_Mode(MOVIEMODE_INACTIVE)) reserved[reservedCount++] = Band{39, 49};
+	if (FK_StateSlotsShowing()) reserved[reservedCount++] = Band{19, 36};
+	if (subtitleMessage.howlong) reserved[reservedCount++] = Band{205, 215};
+	const int visibleHeight = FSettings.LastSLine - FSettings.FirstSLine + 1;
+	// Lowest free text position at or above y whose box touches no reserved box; 0 = none.
+	auto place = [&](int y) -> int {
+		for (; y <= visibleHeight; y++)
+		{
+			bool clear = true;
+			for (int i = 0; i < reservedCount && clear; i++)
+				clear = y - 1 < reserved[i].low || y - 11 > reserved[i].high;
+			if (clear)
+				return y;
+		}
+		return 0;
+	};
+	auto draw = [&](int y, const std::string &text, int color) {
+		uint8 *t = XBuf + FCEU_TextScanlineOffsetFromBottom(y) + 1;
+		if (t >= XBuf)
+			DrawTextTrans(ClipSidesOffset + t, 256, (uint8 *)text.c_str(), (uint8)color);
+	};
+
+	// The prompt takes the lowest free place; chat lines stack above it, newest lowest.
+	int next = 10;
+	if (promptActive)
+	{
+		const int y = place(10);
+		if (y)
+		{
+			// ZSNES style: ">" then the text and a blinking "_" cursor (on for 16 frames, off for 16).
+			const std::string cursor = (drawTick / 16) % 2 == 0 ? "_" : " ";
+			std::string shown = Displayable(promptText);
+			while (!shown.empty() && TextWidth(">" + shown + "_") > kTextWidth)
+				shown.erase(0, 1);   // keep the end of a long message in view
+			draw(y, ">" + shown + cursor, FCEU_GUI_WHITE);
+			reserved[reservedCount++] = Band{y - 11, y - 1};
+			next = y + 11;
+		}
+	}
+
+	size_t shownLines = 0;
+	for (size_t i = lines.size(); i-- > 0 && shownLines < kMaxLines;)
 	{
 		const Line &l = lines[i];
 		const bool visible = (showOnScreen && l.age < kLineLife) || promptActive;
@@ -382,28 +439,14 @@ void FK_ChatDraw(uint8_t *XBuf)
 			if (left <= kFadeFrames * 2 / 5) color = FCEU_GUI_TEXT_FADE4;
 			if (left <= kFadeFrames / 5) color = FCEU_GUI_TEXT_FADE5;
 		}
-		const int y = 30 + 9 * row;
-		if (FSettings.LastSLine - y < FSettings.FirstSLine)
+		const int y = place(next);
+		if (!y || y > visibleHeight - 16)
 			break;
-		uint8 *t = XBuf + FCEU_TextScanlineOffsetFromBottom(y) + 1;
-		DrawTextTrans(ClipSidesOffset + t, 256, (uint8 *)l.text.c_str(), (uint8)color);
-		row++;
-	}
-
-	if (promptActive)
-	{
-		// ZSNES style: ">" then the text and a blinking "_" cursor (on for 16 frames, off for 16).
-		const std::string cursor = (drawTick / 16) % 2 == 0 ? "_" : " ";
-		std::string shown = Displayable(promptText);
-		while (!shown.empty() && TextWidth(">" + shown + "_") > kTextWidth)
-			shown.erase(0, 1);   // keep the end of a long message in view
-		const std::string text = ">" + shown + cursor;
-		uint8 *t = XBuf + FCEU_TextScanlineOffsetFromBottom(10) + 1;
-		if (t >= XBuf)
-			DrawTextTrans(ClipSidesOffset + t, 256, (uint8 *)text.c_str(), FCEU_GUI_WHITE);
+		draw(y, l.text, color);
+		next = y + 11;
+		shownLines++;
 	}
 }
-
 void FK_ChatFlushMovie(void)
 {
 	if (!moviePending)

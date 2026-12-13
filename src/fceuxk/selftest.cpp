@@ -18,6 +18,8 @@
 #include "../cart.h"
 #include "../movie.h"
 #include "../video.h"
+#include "../drawing.h"
+#include "../input.h"
 
 #include <chrono>
 #include <stdarg.h>
@@ -32,6 +34,7 @@ extern uint8 joy[4];
 extern uint8 *RAM;
 extern bool movieSubtitles;
 extern int pal_emulation;
+extern int frame_display, rerecord_display, input_display;
 
 namespace
 {
@@ -381,6 +384,130 @@ void TestSessionMovie()
 	FK_AutoMovieSetEnabled(FK_AUTOMOVIE_KAILLERA, false);
 }
 
+bool LayoutSender(const char *, const char *, void *) { return true; }
+
+// Chat lines, the prompt and FCEUX's own bottom overlays must never share a pixel, and chat must stay
+// inside the visible NES picture (clipped sides, movie icon at the right edge). The chat is drawn into the
+// 256x240 emulated picture itself, so it is scaled with the game and is native size at 1x.
+void TestChatLayout()
+{
+	const uint8 kEmpty = 0xEE;   // not a palette index FCEUX's text uses
+	const int oldFrame = frame_display, oldRerecord = rerecord_display, oldInput = input_display;
+	const bool oldLag = lagCounterDisplay;
+	const int oldClip = ClipSidesOffset;
+	Check(FK_SessionBegin(FK_SESSION_NATIVE, 1, 2, true), "layout: session begin");
+	FK_ChatSetSender(LayoutSender, NULL);
+	FK_ChatSetSenderEchoes(false);
+	FK_ChatReceive(2, "Name2", "one");
+	FK_ChatReceive(2, "Name2", "a long chat message that is wider than the NES picture and has to wrap onto a second line cleanly");
+	FK_ChatReceive(1, "Name1", "three");
+	FK_ChatReceive(2, "Name2", "four");
+	FK_ChatReceive(1, "Name1", "five");
+	FK_ChatReceive(2, "Name2", "six WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+	Check(FK_ChatPromptOpen(), "layout: prompt opens");
+	for (const char *c = "typing a message"; *c; c++)
+		FK_ChatPromptChar((uint8)*c);
+
+	const int combos[][5] = {
+		// frame counter, lag counter, rerecord count, input display, clipped sides
+		{0, 0, 0, 0, 0}, {1, 1, 1, 0, 0}, {1, 1, 1, 4, 0}, {0, 1, 0, 2, 8}, {1, 0, 1, 4, 8},
+	};
+	std::vector<uint8> overlays(256 * 256), chat(256 * 256);
+	int overlaps = 0, outside = 0, chatPixels = 0;
+	for (size_t c = 0; c < sizeof(combos) / sizeof(combos[0]); c++)
+	{
+		frame_display = combos[c][0];
+		lagCounterDisplay = combos[c][1] != 0;
+		rerecord_display = combos[c][2];
+		input_display = combos[c][3];
+		ClipSidesOffset = combos[c][4];
+
+		// FCEUX's overlays as FCEU_PutImage draws them, into an empty picture.
+		memset(&overlays[0], kEmpty, overlays.size());
+		uint8 *saved = XBuf;
+		XBuf = &overlays[0];
+		FCEU_DrawMovies(XBuf);
+		FCEU_DrawLagCounter(XBuf);
+		for (int i = 0; i < input_display; i++)
+		{
+			uint8 *r = XBuf + (FSettings.LastSLine - 9) * 256 + 20 + 56 * i;
+			for (int y = 0; y < 9; y++)
+				memset(r + y * 256, 0xC1, 34);
+		}
+		snprintf(guiMessage.errmsg, sizeof(guiMessage.errmsg), "State 1 loaded. A message line.");
+		guiMessage.howlong = 100;
+		guiMessage.linesFromBottom = 0;
+		guiMessage.isMovieMessage = false;
+		DrawMessage(false);
+		guiMessage.howlong = 0;
+		XBuf = saved;
+
+		memset(&chat[0], kEmpty, chat.size());
+		FK_ChatDraw(&chat[0]);
+
+		const int right = 256 - ClipSidesOffset - 20;   // movie play/record icon starts 16 pixels from the edge
+		for (int y = 0; y < 256; y++)
+			for (int x = 0; x < 256; x++)
+			{
+				const int i = y * 256 + x;
+				if (chat[i] == kEmpty)
+					continue;
+				chatPixels++;
+				if (overlays[i] != kEmpty)
+					overlaps++;
+				if (x < ClipSidesOffset || x >= right || y < FSettings.FirstSLine || y > FSettings.LastSLine)
+					outside++;
+			}
+
+		const std::string dir = Env("FCEUXK_SELFTEST_SHOTDIR");
+		if (!dir.empty())
+		{
+			// 24-bit BMP of the visible picture: overlays, then chat on top, dark blue where nothing is drawn.
+			char name[64];
+			snprintf(name, sizeof(name), "/chat-layout-%d.bmp", (int)c);
+			FILE *f = FK_FileOpen(dir + name, "wb");
+			if (f)
+			{
+				const int h = FSettings.LastSLine - FSettings.FirstSLine + 1;
+				const uint32 size = 54 + 256 * 3 * h;
+				uint8 hdr[54] = {'B', 'M'};
+				memcpy(hdr + 2, &size, 4);
+				hdr[10] = 54; hdr[14] = 40; hdr[18] = 0; hdr[19] = 1; // width 256
+				memcpy(hdr + 22, &h, 4);
+				hdr[26] = 1; hdr[28] = 24;
+				fwrite(hdr, 1, 54, f);
+				for (int y = FSettings.LastSLine; y >= FSettings.FirstSLine; y--)
+					for (int x = 0; x < 256; x++)
+					{
+						uint8 v = chat[y * 256 + x] != kEmpty ? chat[y * 256 + x] : overlays[y * 256 + x];
+						uint8 rgb[3] = {96, 24, 16};   // BGR
+						if (v != kEmpty)
+						{
+							uint8 r, g, b;
+							FCEUD_GetPalette(v, &r, &g, &b);
+							rgb[0] = b; rgb[1] = g; rgb[2] = r;
+						}
+						if (x < ClipSidesOffset || x >= 256 - ClipSidesOffset)
+							rgb[0] /= 3, rgb[1] /= 3, rgb[2] /= 3;   // hidden by clipped sides
+						fwrite(rgb, 1, 3, f);
+					}
+				fclose(f);
+			}
+		}
+	}
+	Check(chatPixels > 0, "layout: chat and prompt drawn");
+	Check(overlaps == 0, "layout: chat never overlaps the frame/lag/rerecord counters, input display or messages");
+	Check(outside == 0, "layout: chat stays inside the visible picture, clear of the movie icon");
+	if (overlaps || outside)
+		Log("  layout: %d overlapping and %d outside pixels\n", overlaps, outside);
+
+	FK_ChatPromptEscape();
+	FK_ChatSetSender(NULL, NULL);
+	FK_SessionEnd();
+	frame_display = oldFrame; rerecord_display = oldRerecord; input_display = oldInput;
+	lagCounterDisplay = oldLag; ClipSidesOffset = oldClip;
+}
+
 void RunAll()
 {
 	logFile = FK_FileOpen(logPath, "wb");
@@ -393,6 +520,7 @@ void RunAll()
 	TestInput();
 	TestChatMovie();
 	TestSessionMovie();
+	TestChatLayout();
 	Log("%s: %d checks, %d failures\n", failures ? "FAILED" : "ALL PASSED", checks, failures);
 	if (logFile)
 		fclose(logFile);
