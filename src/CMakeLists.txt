@@ -663,6 +663,23 @@ set(SRC_FCEUXK
 )
 list(APPEND SRC_CORE ${SRC_FCEUXK})
 
+# FCEUXK Matterbridge chat bridge: WinHTTP on Windows, libcurl elsewhere (optional).
+set(FK_MATTERBRIDGE_LIBS "")
+if (WIN32)
+	set(FK_MATTERBRIDGE_LIBS winhttp)
+	message(STATUS "FCEUXK Matterbridge: WinHTTP")
+else()
+	find_package(CURL QUIET)
+	if (CURL_FOUND)
+		message(STATUS "FCEUXK Matterbridge: libcurl ${CURL_VERSION_STRING}")
+		add_definitions(-DFCEUXK_HAVE_CURL)
+		include_directories(${CURL_INCLUDE_DIRS})
+		set(FK_MATTERBRIDGE_LIBS ${CURL_LIBRARIES})
+	else()
+		message(STATUS "FCEUXK Matterbridge: libcurl not found, Matterbridge support is disabled")
+	endif()
+endif()
+
 set(SRC_DRIVERS_COMMON
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/common/args.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/common/cheat.cpp
@@ -903,6 +920,7 @@ target_link_libraries( ${APP_NAME}
 	${MINIZIP_LDFLAGS} ${ZLIB_LIBRARIES} ${LIBARCHIVE_LDFLAGS}
 	${LUA_LDFLAGS} ${X264_LDFLAGS} ${X265_LDFLAGS} ${LIBAV_LDFLAGS}
  	${SYS_LIBS}
+	${FK_MATTERBRIDGE_LIBS}
 )
 
 if (FCEU_TEST_SERVER)
