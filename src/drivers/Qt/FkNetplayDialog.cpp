@@ -195,11 +195,10 @@ class NetplayDialog : public FkDialog
 public:
 	QRadioButton *hostRadio, *joinRadio;
 	QCheckBox *spectate, *lateJoin, *rollback, *romTransfer, *stateTransfer, *startState, *spectators, *sameDelay;
-	QLineEdit *port, *address, *nick, *chatInput;
+	QLineEdit *port, *address, *nick;
 	QComboBox *maxPlayers, *protocol, *delay;
 	QLabel *delayLabel, *names[kMaxPlayers], *pings[kMaxPlayers], *status;
-	QPlainTextEdit *chatLog;
-	QPushButton *chatSend, *openSecurity, *openDirectory, *connectButton, *cancelButton;
+	QPushButton *openSecurity, *openDirectory, *connectButton, *cancelButton;
 
 	explicit NetplayDialog(QWidget *parent) : FkDialog(parent)
 	{
@@ -294,24 +293,7 @@ public:
 		status->setWordWrap(true);
 		status->setMinimumHeight(32);
 		layout->addWidget(status);
-
-		QGroupBox *chatBox = new QGroupBox(tr("Chat"));
-		QVBoxLayout *cv = new QVBoxLayout(chatBox);
-		chatLog = new QPlainTextEdit();
-		chatLog->setObjectName("fkNetChatLog");
-		chatLog->setReadOnly(true);
-		chatLog->setMaximumBlockCount(400);
-		chatLog->setMinimumHeight(90);
-		cv->addWidget(chatLog);
-		QHBoxLayout *chatRow = new QHBoxLayout();
-		chatInput = new QLineEdit();
-		chatInput->setObjectName("fkNetChatInput");
-		chatInput->setMaxLength(kChatLimit);
-		chatSend = NewButton(tr("Send"), "fkNetChatSend");
-		chatRow->addWidget(chatInput, 1);
-		chatRow->addWidget(chatSend);
-		cv->addLayout(chatRow);
-		layout->addWidget(chatBox, 1);
+		layout->addStretch(1);
 
 		QHBoxLayout *buttons = new QHBoxLayout();
 		openSecurity = NewButton(tr("Encryption..."), "fkNetOpenSecurity");
@@ -362,8 +344,7 @@ public:
 		connect(maxPlayers, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [](int) { RefreshAll(); });
 		connect(connectButton, &QPushButton::clicked, this, [this] { connectOrStart(); });
 		connect(cancelButton, &QPushButton::clicked, this, [this] { cancelOrClose(); });
-		connect(chatSend, &QPushButton::clicked, this, [this] { sendChat(); });
-		connect(chatInput, &QLineEdit::returnPressed, this, [this] { sendChat(); });
+
 		connect(openSecurity, &QPushButton::clicked, this, [this] { FkQtOpenNetplayEncryptionDialog(parentWidget()); });
 		connect(openDirectory, &QPushButton::clicked, this, [this] { FkQtOpenWaitingGamesDialog(parentWidget()); });
 	}
@@ -413,11 +394,6 @@ public:
 		delay->blockSignals(false);
 	}
 
-	void appendChat(const QString &line)
-	{
-		chatLog->appendPlainText(line);
-		chatLog->verticalScrollBar()->setValue(chatLog->verticalScrollBar()->maximum());
-	}
 
 	FK_NetOptions readOptions(void)
 	{
@@ -508,8 +484,6 @@ public:
 			status->setText(Q(error));
 			return;
 		}
-		chatLog->clear();
-		appendChat(options.host ? tr("* Hosting.") : tr("* Joining %1.").arg(Q(options.address)));
 		RefreshAll();
 	}
 
@@ -534,17 +508,6 @@ public:
 			hide();
 	}
 
-	void sendChat(void)
-	{
-		const QString text = chatInput->text();
-		if (text.trimmed().isEmpty())
-			return;
-		{
-			FCEU_WRAPPER_SCOPED_LOCK();
-			FK_NetSendChat(U(text));
-		}
-		chatInput->clear();
-	}
 
 	void refresh(const Snapshot &s)
 	{
@@ -609,9 +572,6 @@ public:
 		connectButton->setText(active && lobby.host ? tr("Start game") : tr("Connect"));
 		Enable(connectButton, idle || (lobby.host && !starting && lobby.canStart));
 		cancelButton->setText(idle ? tr("Close") : tr("Disconnect"));
-		const bool canChat = active && lobby.selfSlot >= 0 && lobby.selfSlot < kMaxPlayers;
-		Enable(chatInput, canChat);
-		Enable(chatSend, canChat);
 		if (active)
 			SetLabel(status, Q(s.status));
 	}
@@ -1177,15 +1137,10 @@ void FkQtNetDialogEvent(int kind, const std::string &text)
 	case FK_NET_EVENT_LOBBY:
 		break;
 	case FK_NET_EVENT_CHAT:
-		if (d)
-			d->appendChat(Q(text));
-		break;
+		break;   // the Chat window shows the core transcript (FkChatWindow.cpp)
 	case FK_NET_EVENT_STATUS:
 		if (d)
-		{
-			d->appendChat("* " + Q(text));
 			d->status->setText(Q(text));
-		}
 		break;
 	case FK_NET_EVENT_TRUST:
 	{
@@ -1208,8 +1163,6 @@ void FkQtNetDialogEvent(int kind, const std::string &text)
 		break;
 	}
 	case FK_NET_EVENT_STARTED:
-		if (d)
-			d->appendChat(QObject::tr("* The game started."));
 		// Keyboard input goes to the game window.
 		if (consoleWindow)
 		{
@@ -1219,10 +1172,7 @@ void FkQtNetDialogEvent(int kind, const std::string &text)
 		break;
 	case FK_NET_EVENT_ENDED:
 		if (d)
-		{
-			d->appendChat("* " + Q(text));
 			d->status->setText(Q(text));
-		}
 		break;
 	}
 	RefreshAll();
@@ -1230,10 +1180,11 @@ void FkQtNetDialogEvent(int kind, const std::string &text)
 
 // ---- UI test driver --------------------------------------------------------------------------------
 // FCEUXK_NETUI_SCRIPT=<file>, one command per line ("#" comments), run from a GUI timer:
-//   menu network|encryption|waiting|disconnect|advanced|matterbridge|automovies|chat
+//   menu network|encryption|waiting|disconnect|advanced|matterbridge|automovies|chat|chatwindow
 //                          trigger the Netplay menu action (modal dialogs open after the command)
 //   type <text>            key presses with this text to the console window (the >_ prompt)
 //   key Return|Escape      one key press and release to the console window
+//   keydown|keyup <name|main> <letter>   a letter key press or release to a widget (main: console)
 //   set <name> <value>     line edit text, combo box item text, check box / radio button 0|1
 //   select <name> <row>    list or combo box row
 //   click <name>           click a button (also check boxes and radio buttons)
@@ -1357,6 +1308,7 @@ bool UiCommand(const QString &line)
 		else if (name == "matterbridge") item = FKQT_MATTERBRIDGE;
 		else if (name == "automovies") item = FKQT_AUTO_MOVIES;
 		else if (name == "chat") item = FKQT_SEND_CHAT;
+		else if (name == "chatwindow") item = FKQT_CHAT_WINDOW;
 		else if (name == "advanced")
 		{
 			FkQtOpenNetplayAdvancedDialog(consoleWindow);
@@ -1403,6 +1355,21 @@ bool UiCommand(const QString &line)
 			QCoreApplication::postEvent(consoleWindow, new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier));
 			QCoreApplication::postEvent(consoleWindow, new QKeyEvent(QEvent::KeyRelease, key, Qt::NoModifier));
 		}
+		UiLog("OK " + line);
+		return true;
+	}
+	if (cmd == "keydown" || cmd == "keyup")
+	{
+		QWidget *target = FindWidget(name);
+		const QString letter = rest.left(1);
+		if (!target || letter.isEmpty() || !letter[0].isLetter())
+		{
+			UiLog("FAIL " + line + ": no widget or no letter");
+			return true;
+		}
+		const int key = Qt::Key_A + (letter.toUpper()[0].unicode() - 'A');
+		QCoreApplication::postEvent(target, new QKeyEvent(cmd == "keydown" ? QEvent::KeyPress : QEvent::KeyRelease, key,
+			Qt::NoModifier, letter.toLower()));
 		UiLog("OK " + line);
 		return true;
 	}

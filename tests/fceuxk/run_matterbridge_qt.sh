@@ -6,9 +6,12 @@
 #           recorded in the automatic offline movie as "[Matterbridge] user: text"; a line typed at
 #           the >_ prompt goes to the bridge with the netplay nickname and into the movie as the
 #           bare message; other gateways, join events and the API's copy of the own line are ignored.
+#           Netplay > Chat Window shows the bridge line, and a line sent from it goes to the bridge
+#           and into the movie like a prompt line.
 #  Netplay: a self-test host (FCEUXK_NETTEST_*) enables the bridge through the dialog before the
 #           guest joins; the host relays both players' chat once, a bridge message reaches both
-#           peers at the same frame and every movie, nothing from the bridge is sent back.
+#           peers at the same frame and every movie, nothing from the bridge is sent back. The
+#           host's Chat window shows the bridge line and both players' chat.
 #  Both: the fake rejects requests without the token; fceux.cfg keeps URL and gateway but not
 #        the token or the enabled state; no file the emulator wrote contains the token.
 # Usage: run_matterbridge_qt.sh [path/to/fceux] [outdir]
@@ -86,6 +89,14 @@ menu chat
 sleep 300
 type hi from qt
 key Return
+sleep 500
+menu chatwindow
+wait fkChatLog 15 \[Matterbridge\] Remote1: hello offline
+set fkChatInput hi from window
+enter fkChatInput
+wait fkChatLog 10 ^(.|\n)*hi from qt(.|\n)*hi from window
+log fkChatLog
+shot fkChatWindow $OUT/qt-offline-chatwindow.png
 sleep 4000
 quit
 EOF
@@ -98,9 +109,10 @@ inject '{"username":"Remote2","text":"joined","protocol":"irc","account":"irc.li
 finish $PA 60
 grep -E '^FAIL' "$OUT/logs/offline-ui.log" | sed 's/^/  [offline] /'
 R=$(received)
-check "the >_ prompt line went to the bridge ($R)" '[ "$R" = "Solo: hi from qt [$GW]" ]'
+check "the >_ prompt line and the Chat window line went to the bridge ($(echo "$R" | tr '\n' ';'))" '[ "$R" = "$(printf "Solo: hi from qt [$GW]\nSolo: hi from window [$GW]")" ]'
+check "the Chat window shows the bridge line and both sent lines" 'grep -q "^OK wait fkChatLog 15" "$OUT/logs/offline-ui.log" && grep -q "^OK wait fkChatLog 10" "$OUT/logs/offline-ui.log"'
 S=$(subtitles "$A")
-check "the offline movie records both lines ($(echo "$S" | tr '\n' '|'))" 'echo "$S" | grep -qxF "[Matterbridge] Remote1: hello offline" && echo "$S" | grep -qxF "hi from qt"'
+check "the offline movie records all three lines ($(echo "$S" | tr '\n' '|'))" 'echo "$S" | grep -qxF "[Matterbridge] Remote1: hello offline" && echo "$S" | grep -qxF "hi from qt" && echo "$S" | grep -qxF "hi from window"'
 check "other gateways, join events and the API copy are ignored" '! echo "$S" | grep -Eq "other gateway|joined|\[Matterbridge\] Solo"'
 check "the chat screenshot was taken ($OUT/qt-offline-chat.png)" '[ -s "$OUT/qt-offline-chat.png" ]'
 C=$A/cfg/fceux.cfg
@@ -113,7 +125,13 @@ echo "== netplay host"
 H=$OUT/net-host; G=$OUT/net-guest
 peer "$H"; peer "$G"
 bridge_start netplay
-{ echo "sleep 1500"; bridge_dialog; } >"$OUT/logs/host-script.txt"
+{ echo "sleep 1500"; bridge_dialog; cat <<EOF
+menu chatwindow
+wait fkChatLog 90 \[Matterbridge\] Remote1: hello players
+wait fkChatLog 30 Bob: hello from P2
+log fkChatLog
+EOF
+} >"$OUT/logs/host-script.txt"
 FCEUXK_NETTEST=$H/netplay.log FCEUXK_NETTEST_ROLE=host FCEUXK_NETTEST_NICK=Alice FCEUXK_NETTEST_PORT=$NPORT FCEUXK_NETTEST_FRAMES=900 \
 	launch "$H" host "$OUT/logs/host-script.txt"; PH=$LAST
 wait_gets 1 30
@@ -134,6 +152,7 @@ for P in "$H" "$G"; do
 	S=$(subtitles "$P")
 	check "$(basename $P) movie: $(echo "$S" | tr '\n' '|')" 'echo "$S" | grep -qxF "[Matterbridge] Remote1: hello players" && echo "$S" | grep -qxF "Alice: hello from P1" && echo "$S" | grep -qxF "Bob: hello from P2" && ! echo "$S" | grep -q left'
 done
+check "the host's Chat window shows the bridge line and the players' chat" 'grep -q "^OK wait fkChatLog 90" "$OUT/logs/host-ui.log" && grep -q "^OK wait fkChatLog 30" "$OUT/logs/host-ui.log"'
 check "every request carried the token" '[ "$(stat unauthorized)" = 0 ]'
 check "the host wrote the token to no file" 'no_token "$H"'
 bridge_stop

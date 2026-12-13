@@ -15,6 +15,7 @@
 #include <QWidget>
 
 #include "Qt/FkCore.h"
+#include "Qt/FkChatWindow.h"
 #include "Qt/FkDialogs.h"
 #include "Qt/FkKaillera.h"
 #include "Qt/FkNetplay.h"
@@ -76,6 +77,7 @@ void BeforeConfigSave(Config *config)
 	config->setOption("SDL.FkAutoMovieDir", FK_AutoMovieGetDirectory());
 	config->setOption("SDL.FkRecordChat", FK_ChatGetRecordToMovie() ? 1 : 0);
 	config->setOption("SDL.FkShowChat", FK_ChatGetShowOnScreen() ? 1 : 0);
+	config->setOption("SDL.FkChatWindow", FK_ChatGetAutoOpenWindow() ? 1 : 0);
 	const FK_MatterbridgeConfig mb = FK_MatterbridgeGetConfig();
 	config->setOption("SDL.FkMatterbridgeUrl", mb.url);
 	config->setOption("SDL.FkMatterbridgeGateway", mb.gateway);
@@ -201,6 +203,7 @@ void FkQtAddConfigOptions(Config *config)
 	config->addOption("SDL.FkAutoMovieDir", "");
 	config->addOption("SDL.FkRecordChat", 1);
 	config->addOption("SDL.FkShowChat", 1);
+	config->addOption("SDL.FkChatWindow", 1);
 	config->addOption("SDL.FkMatterbridgeEnabled", 0);
 	config->addOption("SDL.FkMatterbridgeUrl", FK_MatterbridgeConfig().url);
 	config->addOption("SDL.FkMatterbridgeGateway", "");
@@ -219,6 +222,7 @@ void FkQtAfterConfigLoad(Config *config)
 	FK_AutoMovieSetDirectory(ConfigString(config, "SDL.FkAutoMovieDir"));
 	FK_ChatSetRecordToMovie(ConfigInt(config, "SDL.FkRecordChat", 1) != 0);
 	FK_ChatSetShowOnScreen(ConfigInt(config, "SDL.FkShowChat", 1) != 0);
+	FK_ChatSetAutoOpenWindow(ConfigInt(config, "SDL.FkChatWindow", 1) != 0);
 
 	FK_MatterbridgeConfig mb;
 	const std::string url = ConfigString(config, "SDL.FkMatterbridgeUrl");
@@ -284,6 +288,9 @@ void FkQtBuildNetplayMenu(consoleWin_t *win, QMenu *menu)
 	QAction *chat = AddAction(menu, win, FKQT_SEND_CHAT, QObject::tr("Send &Chat"),
 		QObject::tr("Type a chat message on the game screen (Enter sends, Esc cancels)."));
 	QObject::connect(chat, &QAction::triggered, win, [] { FkQtOpenChatPrompt(); });
+	QAction *chatWindow = AddAction(menu, win, FKQT_CHAT_WINDOW, QObject::tr("C&hat Window..."),
+		QObject::tr("Chat transcript and input in a separate window (lobby, game, Matterbridge, movies)."));
+	QObject::connect(chatWindow, &QAction::triggered, win, [win] { FkQtOpenChatWindow(win, true); });
 	QAction *mb = AddAction(menu, win, FKQT_MATTERBRIDGE, QObject::tr("&Matterbridge..."),
 		QObject::tr("Relay chat through a Matterbridge API gateway."));
 	QObject::connect(mb, &QAction::triggered, win, [win] { FkQtOpenMatterbridgeDialog(win); });
@@ -293,6 +300,7 @@ void FkQtBuildNetplayMenu(consoleWin_t *win, QMenu *menu)
 
 	FkQtKailleraInit(win);
 	FkQtNetInit(win);
+	FkQtChatWindowInit(win);
 }
 
 void FkQtNetplayDisconnect(void)

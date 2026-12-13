@@ -185,9 +185,13 @@ void FkQtOpenAutoMoviesDialog(QWidget *parent)
 	QGroupBox *chat = new QGroupBox(QObject::tr("Chat"));
 	QVBoxLayout *cv = new QVBoxLayout(chat);
 	QCheckBox *recordChat = new QCheckBox(QObject::tr("Record chat in the movie (as subtitles)"));
-	QCheckBox *showChat = new QCheckBox(QObject::tr("Show chat on the game screen"));
+	QCheckBox *showChat = new QCheckBox(QObject::tr("Show live chat on screen"));
+	QCheckBox *chatWindow = new QCheckBox(QObject::tr("Open the chat window automatically during netplay"));
+	showChat->setObjectName("fkShowChat");
+	chatWindow->setObjectName("fkChatWindowAuto");
 	cv->addWidget(recordChat);
 	cv->addWidget(showChat);
+	cv->addWidget(chatWindow);
 	layout->addWidget(chat);
 
 	QGroupBox *roms = new QGroupBox(QObject::tr("ROM folder (Kaillera game list and netplay)"));
@@ -209,6 +213,7 @@ void FkQtOpenAutoMoviesDialog(QWidget *parent)
 		kaillera->setChecked(FK_AutoMovieGetEnabled(FK_AUTOMOVIE_KAILLERA));
 		recordChat->setChecked(FK_ChatGetRecordToMovie());
 		showChat->setChecked(FK_ChatGetShowOnScreen());
+		chatWindow->setChecked(FK_ChatGetAutoOpenWindow());
 		movieDir->setText(Q(FK_AutoMovieGetDirectory()));
 		movieInfo->setText(QObject::tr("Empty: FCEUX's movie folder (%1).")
 			.arg(QDir::toNativeSeparators(Q(FCEU_GetPath(FCEUMKF_MOVIE)))));
@@ -230,6 +235,7 @@ void FkQtOpenAutoMoviesDialog(QWidget *parent)
 			FK_AutoMovieSetDirectory(U(QDir::fromNativeSeparators(movieDir->text().trimmed())));
 			FK_ChatSetRecordToMovie(recordChat->isChecked());
 			FK_ChatSetShowOnScreen(showChat->isChecked());
+			FK_ChatSetAutoOpenWindow(chatWindow->isChecked());
 		}
 		FkQtSetRomFolderSetting(U(QDir::fromNativeSeparators(romDir->text().trimmed())));
 		if (g_config)
