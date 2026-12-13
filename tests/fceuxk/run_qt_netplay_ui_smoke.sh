@@ -39,8 +39,9 @@ launch() {   # launch <dir> <script> [rom]: starts FCEUXK with the UI script; PI
 		"$EXE" ${3:+"$3"} >"$1/stdout.log" 2>&1 &
 	LAST=$!
 }
-finish() {   # finish <pid> <seconds>
+finish() {   # finish <pid> <seconds>; a hung instance writes its thread backtraces to stdout.log first
 	for i in $(seq 1 $(($2 * 4))); do kill -0 $1 2>/dev/null || break; sleep 0.25; done
+	kill -0 $1 2>/dev/null && { echo "  (pid $1 hung: thread backtraces in its stdout.log)"; kill -USR1 $1; sleep 1.5; }
 	kill -9 $1 2>/dev/null; wait $1 2>/dev/null
 }
 ok() { grep -qF -- "OK $2" "$1/ui.log"; }

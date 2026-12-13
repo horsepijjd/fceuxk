@@ -1620,6 +1620,11 @@ static std::string lockFile;
 static bool debugMutexLock = false;
 static std::atomic<int> reqEmuLock = 0;
 static thread_local int wrapperMutexLockDepth = 0;
+// FCEUXK: lock requests this thread counted in reqEmuLock. The emulator thread starts inside the
+// consoleWin_t constructor, before consoleWindow is set, so fceuOnEmulationThread() can change
+// between its first lock and unlock; counting per thread keeps reqEmuLock balanced (a leaked
+// request made the emulator thread yield forever in emuThreadPreemptEntryLogic).
+static thread_local int wrapperLockRequests = 0;
 
 bool fceuOnEmulationThread()
 {
@@ -1649,13 +1654,15 @@ static void emuThreadPreemptEntryLogic()
 	else
 	{
 		++reqEmuLock;
+		++wrapperLockRequests;
 	}
 }
 
 static void emuThreadPreemptExitLogic()
 {
-	if (!fceuOnEmulationThread())
+	if (wrapperLockRequests > 0)
 	{
+		--wrapperLockRequests;
 		--reqEmuLock;
 	}
 }

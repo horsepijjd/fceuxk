@@ -28,6 +28,7 @@ import glob
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -209,6 +210,39 @@ def run_single(exe, out, s, role, frames, timeout):
     return 0 if log["done"] and log["exit"] == 0 else 1
 
 
+def dump_and_kill(p, exe, stdout_path):
+    """A hung instance: SIGUSR1 makes FCEUXK write every thread's backtrace to stderr (test
+    diagnostics in FkNetplay.cpp); the frames are resolved with addr2line into stacks.txt."""
+    try:
+        p.send_signal(signal.SIGUSR1)
+        time.sleep(1.5)
+    except OSError:
+        pass
+    p.kill()
+    p.wait()
+    try:
+        text = open(stdout_path, errors="replace").read()
+    except OSError:
+        return
+    if "---- thread" not in text:
+        return
+    out = []
+    for line in text.splitlines():
+        m = re.search(r"\(\+(0x[0-9a-f]+)\)", line)
+        if m and os.path.basename(exe) in line:
+            try:
+                r = subprocess.run(["addr2line", "-f", "-C", "-e", exe, hex(int(m.group(1), 16) - 1)],
+                                   capture_output=True, text=True, timeout=10)
+                out.append("  " + r.stdout.split("\n")[0])
+                continue
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if line.startswith("---- thread") or "(" in line:
+            out.append(line if line.startswith("----") else "  " + line)
+    with open(os.path.join(os.path.dirname(stdout_path), "stacks.txt"), "w") as f:
+        f.write("\n".join(out) + "\n")
+
+
 def run(exe, out, s, frames, timeout):
     print("== " + s["name"], flush=True)
     root = os.path.join(out, s["name"])
@@ -232,9 +266,8 @@ def run(exe, out, s, frames, timeout):
         try:
             p.wait(timeout=max(1, deadline - time.time()))
         except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
-            print("  (killed %s)" % peers[i]["nick"])
+            dump_and_kill(p, exe, os.path.join(peers[i]["dir"], "stdout.log"))
+            print("  (killed %s, thread backtraces in %s)" % (peers[i]["nick"], os.path.join(peers[i]["dir"], "stacks.txt")))
     time.sleep(0.3)
 
     logs = [read_log(os.path.join(p["dir"], "netplay.log")) for p in peers]

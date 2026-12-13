@@ -31,6 +31,58 @@
 
 using namespace fceuxk::net;
 
+#if defined(__linux__) && defined(__GLIBC__)
+// Test diagnostics (FCEUXK_NETTEST, FCEUXK_NETUI_SCRIPT): SIGUSR1 writes a backtrace of every
+// thread to stderr, so a test can see where a hung instance waits before it kills it.
+#include <dirent.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+namespace
+{
+void ThreadBacktrace(int)
+{
+	void *frames[64];
+	const int n = backtrace(frames, 64);
+	char head[64];
+	const int len = snprintf(head, sizeof(head), "---- thread %ld\n", (long)syscall(SYS_gettid));
+	if (write(2, head, len) < 0)
+		return;
+	backtrace_symbols_fd(frames, n, 2);
+}
+
+void AllBacktraces(int)
+{
+	DIR *d = opendir("/proc/self/task");
+	if (!d)
+		return;
+	while (struct dirent *e = readdir(d))
+	{
+		const long tid = atol(e->d_name);
+		if (tid > 0)
+			syscall(SYS_tgkill, (long)getpid(), tid, SIGUSR2);
+	}
+	closedir(d);
+}
+
+void InstallTestDiagnostics(void)
+{
+	const char *a = getenv("FCEUXK_NETTEST"), *b = getenv("FCEUXK_NETUI_SCRIPT");
+	if ((a && *a) || (b && *b))
+	{
+		signal(SIGUSR2, ThreadBacktrace);
+		signal(SIGUSR1, AllBacktraces);
+	}
+}
+}
+#else
+namespace
+{
+void InstallTestDiagnostics(void) {}
+}
+#endif
+
 
 FkQtNetOptions::FkQtNetOptions()
 	: host(true), port(kDefaultPort), spectate(false), lateJoin(false), rollback(false), maxPlayers(2),
@@ -188,6 +240,7 @@ void FkQtNetAddConfigOptions(Config *config)
 
 void FkQtNetLoadConfig(Config *config)
 {
+	InstallTestDiagnostics();
 	FkQtNetOptions &o = options;
 	o.host = ConfigInt(config, "SDL.FkNetHost", 1) != 0;
 	o.address = ConfigString(config, "SDL.FkNetAddress");
