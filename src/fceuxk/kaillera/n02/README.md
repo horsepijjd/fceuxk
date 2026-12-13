@@ -1,6 +1,6 @@
 # Open Kaillera n02 core
 
-The UDP Kaillera client core (server protocol `kcore/`, peer-to-peer `core/`, sockets `common/`)
+The UDP Kaillera client core (server protocol `kcore/`, sockets `common/`)
 from Open Kaillera n02 v0.5r1, as adapted in Snes9x++ (portable sockets and timers, bounds
 checks on received data). License: MIT, see `LICENSE.txt` (Copyright (c) Open Kaillera Team
 2003-2008); the notice must stay with these files.
@@ -11,3 +11,8 @@ a local `GetTickCount` (avoids the Windows API name), `const char *` debug callb
 
 The application callbacks the core calls (`kaillera_*_callback`, `p2p_*_callback`) and the
 statistics counters of `stats.h` are defined in `../native.cpp`.
+
+Peer-to-peer (`core/p2p_core.cpp`) is FCEUXK's own code (GPL-2.0-or-later) behind n02's
+`p2p_core.h` API: it speaks the peer-to-peer wire protocol of the n02 v0.18 kailleraclient.dll
+(described at the top of the file), which differs from v0.5r1's, so Qt FCEUXK and Windows
+FCEUXK with the DLL play peer-to-peer games together. The v0.5r1 peer-to-peer core was removed.

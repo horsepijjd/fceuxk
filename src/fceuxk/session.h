@@ -69,6 +69,8 @@ void FK_SetNetplayNickname(const char *name);
 std::string FK_GetNetplayNickname(void);
 // Reads "key=" from an n02.ini in dir ("" if absent). Thread-safe.
 std::string FK_ReadN02Value(const std::string &dir, const char *key);
+// The same, only inside [section] (n02 keeps the server and peer-to-peer settings apart).
+std::string FK_ReadN02SectionValue(const std::string &dir, const char *section, const char *key);
 // Kaillera nickname: nick= from n02.ini beside the exe, then the ROM folder, else the netplay nickname.
 std::string FK_KailleraNickname(const std::string &exeDir, const std::string &romDir);
 
@@ -143,7 +145,8 @@ bool FK_SessionGetSavedInput(FK_SavedInput *out);
 #define FK_STATE_SIZE_LIMIT (4u * 1024u * 1024u)
 #define FK_BATTERY_SIZE_LIMIT (1u * 1024u * 1024u)
 // Compressed FCEUX savestate of the running game without movie data (any movie is ignored).
-bool FK_SessionCaptureState(std::vector<uint8_t> &out);
+// level: zlib level 1 (fast, the default) to 9 (smallest; Kaillera transfers use it).
+bool FK_SessionCaptureState(std::vector<uint8_t> &out, int level = 1);
 // Validates (sizes, chunk layout) and loads a state from FK_SessionCaptureState. The load is not a
 // movie rerecord and skips movie checks; a recording automatic movie is closed and a new segment
 // starts after the load; a manual movie is stopped (and saved) first. Marks the save foreign

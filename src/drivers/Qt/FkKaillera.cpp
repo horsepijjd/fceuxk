@@ -220,8 +220,8 @@ AutoConfig autoCfg;
 
 struct AutoProgress
 {
-	bool dialog, connected, ready, created, joined, started;
-	AutoProgress() : dialog(false), connected(false), ready(false), created(false), joined(false), started(false) {}
+	bool dialog, connected, ready, created, joined, started, inRoom;
+	AutoProgress() : dialog(false), connected(false), ready(false), created(false), joined(false), started(false), inRoom(false) {}
 };
 AutoProgress autoGui;              // GUI thread
 bool stateDone = false, chatDone = false, disconnectDone = false, closeRomDone = false, quitDone = false;   // emulator thread
@@ -275,7 +275,16 @@ void AutoPoll(void)
 		return;
 	}
 	if (FkQtKailleraGameOpen() || (autoGui.ready && autoGui.connected) || autoGui.started || autoGui.joined)
+	{
+		// Test scripts wait for this line before the room owner starts the game.
+		if (autoGui.joined && !autoGui.inRoom && !FkQtKailleraGameOpen() && FK_KNGetView().inRoom)
+		{
+			autoGui.inRoom = true;
+			printf("FCEUXK_KAILLERA_AUTO: in the room\n");
+			fflush(stdout);
+		}
 		return;   // done (and no polling of the client while the game uses it)
+	}
 	if (!FK_KNHasGame(autoCfg.game))
 		return;   // the ROM folder scan has not filled the game list yet
 	const std::string nick = autoCfg.nick.empty() ? FkQtKailleraNickname() : autoCfg.nick;

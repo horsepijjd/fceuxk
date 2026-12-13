@@ -196,7 +196,13 @@ static void UnloadApi(void)
 }
 
 // Asks the client's windows (top-level windows of this process created by the DLL) to close.
-// n02 draws its windows with JUCE: class "JUCE_<n>", no instance handle.
+// n02 draws its windows with JUCE: class "JUCE_<n>", no instance handle. n02 v0.18 ignores
+// WM_CLOSE on its server window while a game room is open (the room is a modal component inside
+// it, centred, 650x275, its close button 307 px right of and 124 px above the window's centre,
+// at any window size), so the room's close button is clicked first: JUCE takes the position
+// of posted mouse messages from lParam. The point lies outside n02's other windows (server
+// list, peer-to-peer), and on the server window without a room it is in the user list, where a
+// click only selects a row.
 static BOOL CALLBACK CloseClientWindow(HWND hwnd, LPARAM)
 {
 	DWORD pid = 0;
@@ -206,8 +212,22 @@ static BOOL CALLBACK CloseClientWindow(HWND hwnd, LPARAM)
 	char cls[64];
 	if (!GetClassNameA(hwnd, cls, sizeof(cls)))
 		cls[0] = 0;
-	if ((HMODULE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE) == api.dll || !strncmp(cls, "JUCE_", 5))
-		PostMessage(hwnd, WM_CLOSE, 0, 0);
+	const bool juce = !strncmp(cls, "JUCE_", 5);
+	if ((HMODULE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE) != api.dll && !juce)
+		return TRUE;
+	RECT rc;
+	if (juce && GetClientRect(hwnd, &rc))
+	{
+		const int x = rc.right / 2 + 307, y = rc.bottom / 2 - 124;
+		if (x > 0 && y > 0 && x < rc.right && y < rc.bottom)
+		{
+			const LPARAM at = MAKELPARAM(x, y);
+			PostMessage(hwnd, WM_MOUSEMOVE, 0, at);
+			PostMessage(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
+			PostMessage(hwnd, WM_LBUTTONUP, 0, at);
+		}
+	}
+	PostMessage(hwnd, WM_CLOSE, 0, 0);
 	return TRUE;
 }
 
@@ -215,6 +235,36 @@ static void CloseClientWindows(void)
 {
 	if (api.dll)
 		EnumWindows(CloseClientWindow, 0);
+}
+
+// n02 v0.18 answers WM_CLOSE on its server window ("Connected to ...") by disconnecting and showing
+// the server list again, which needs another WM_CLOSE: a deferred exit keeps closing the client's
+// windows until kailleraSelectServerDialog returns.
+static volatile LONG closerRunning = 0;
+
+static DWORD WINAPI CloseClientThread(LPVOID)
+{
+	for (int i = 0; i < 40 && clientOpen && exitDeferred; i++)
+	{
+		CloseClientWindows();
+		Sleep(500);
+	}
+	InterlockedExchange(&closerRunning, 0);
+	return 0;
+}
+
+static void CloseClientUntilClosed(void)
+{
+	if (InterlockedCompareExchange(&closerRunning, 1, 0) != 0)
+		return;
+	HANDLE thread = CreateThread(NULL, 0, CloseClientThread, NULL, 0, NULL);
+	if (thread)
+		CloseHandle(thread);
+	else
+	{
+		InterlockedExchange(&closerRunning, 0);
+		CloseClientWindows();
+	}
 }
 
 // ---- game list ---------------------------------------------------------------------------------
@@ -243,12 +293,40 @@ static void BuildGameList(void)
 }
 
 // ---- server label ------------------------------------------------------------------------------
-// n02.ini beside the executable: ip= is the last server; servers_ip<N>/servers_name<N> hold the
-// saved server list, so a known address gets its name.
-static std::string ServerLabel(void)
+// n02.ini beside the executable: [transport] active= is n02.kaillera (server) or n02.p2p (peer to
+// peer, settings in [p2p]). For a server, [kaillera] ip= is the last server and
+// servers_ip<N>/servers_name<N> hold the saved server list, so a known address gets its name.
+static bool PeerToPeer(void)
+{
+	return FK_ReadN02SectionValue(ExeDir(), "transport", "active") == "n02.p2p";
+}
+
+// Kaillera nickname for the movie authors: the nick of the n02 mode in use (the name the peers'
+// clients show in chat), else nick= anywhere in n02.ini (exe folder, ROM folder), else the netplay
+// nickname.
+static std::string KailleraNick(void)
+{
+	const std::string nick = FK_ReadN02SectionValue(ExeDir(), PeerToPeer() ? "p2p" : "kaillera", "nick");
+	return nick.empty() ? FK_KailleraNickname(ExeDir(), FK_RomCatalogGetFolder()) : nick;
+}
+
+static std::string ServerLabel(int player)
 {
 	const std::string dir = ExeDir();
-	const std::string ip = FK_ReadN02Value(dir, "ip");
+	if (PeerToPeer())
+	{
+		// The host (player 1) listens on its port; the others connected to [p2p] ip=.
+		if (player == 1)
+		{
+			const std::string port = FK_ReadN02SectionValue(dir, "p2p", "port");
+			return port.empty() ? std::string("p2p host") : "p2p UDP port " + port;
+		}
+		const std::string peer = FK_ReadN02SectionValue(dir, "p2p", "ip");
+		return peer.empty() ? std::string("p2p") : "p2p " + peer;
+	}
+	std::string ip = FK_ReadN02SectionValue(dir, "kaillera", "ip");
+	if (ip.empty())
+		ip = FK_ReadN02Value(dir, "ip");
 	if (ip.empty())
 		return "unknown server";
 	const int count = atoi(FK_ReadN02Value(dir, "servers_ip_count").c_str());
@@ -455,8 +533,8 @@ static int RunGameCallback(const std::string &title, int player, int numplayers)
 	FK_KailleraGame g;
 	g.localPlayer = player;
 	g.playerCount = numplayers;
-	g.serverLabel = ServerLabel();
-	g.nickname = FK_KailleraNickname(ExeDir(), FK_RomCatalogGetFolder());
+	g.serverLabel = ServerLabel(player);
+	g.nickname = KailleraNick();
 	g.allowStateTransfer = fkKailleraStateTransfer != 0;
 	g.sendBattery = fkKailleraSendBattery != 0;
 	FK_KSyncTransport transport;
@@ -478,7 +556,7 @@ static int RunGameCallback(const std::string &title, int player, int numplayers)
 	FK_ChatSystem(("Kaillera: " + reason).c_str());
 	FCEU_DispMessage("%s", 0, Utf8ToAcp(reason).c_str());
 	if (exitDeferred)
-		CloseClientWindows();
+		CloseClientUntilClosed();
 	return 0;
 }
 
@@ -615,7 +693,7 @@ static void OpenClient(HWND hWnd)
 			fprintf(smokeFile, "games: %d\n", count);
 			for (const char *p = infos.gameList; *p; p += strlen(p) + 1)
 				fprintf(smokeFile, "game: %s\n", p);
-			fprintf(smokeFile, "server label: %s\n", ServerLabel().c_str());
+			fprintf(smokeFile, "server label: %s\n", ServerLabel(1).c_str());
 		}
 		// 0: list only; 1: open the window and close it after two seconds; 2: open it (the test closes FCEUXK).
 		char dialog[8];
@@ -660,7 +738,7 @@ static INT_PTR CALLBACK OptionsProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM)
 	{
 		CheckDlgButton(dlg, IDC_FK_KAILLERA_STATE, fkKailleraStateTransfer ? BST_CHECKED : BST_UNCHECKED);
 		CheckDlgButton(dlg, IDC_FK_KAILLERA_BATTERY, fkKailleraSendBattery ? BST_CHECKED : BST_UNCHECKED);
-		std::string nick = FK_KailleraNickname(ExeDir(), FK_RomCatalogGetFolder());
+		std::string nick = KailleraNick();
 		std::string info = "Savestate transfers happen only if every player allows them. Your name in Kaillera "
 			"movies: nick= from n02.ini beside FCEUXK (or in the ROM folder), else the netplay nickname. Now: ";
 		info += nick.empty() ? std::string("(none)") : nick;
@@ -753,6 +831,6 @@ bool FK_KailleraWinDeferExit(void)
 	if (inGame)
 		FK_KailleraRequestEnd("FCEUXK is closing.");
 	else
-		CloseClientWindows();
+		CloseClientUntilClosed();
 	return true;
 }

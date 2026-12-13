@@ -13,12 +13,12 @@ PORT=${1:-27886}
 mkdir -p "$OUT"
 ${CXX:-g++} -std=c++11 -O1 -g -Wall -Wno-unused-variable -Wno-unused-but-set-variable -pthread -o "$OUT/test_kaillera_p2p" \
 	"$HERE/test_kaillera_p2p.cpp" "$SRC/native.cpp" \
-	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" "$SRC/n02/core/p2p_instruction.cpp" \
+	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" \
 	"$SRC/n02/kcore/kaillera_core.cpp" 2>"$OUT/build.log" || { cat "$OUT/build.log"; exit 2; }
 grep -E 'warning|error' "$OUT/build.log" | grep -v '/n02/' | head -20
 ${CXX:-g++} -std=c++11 -O1 -g -Wall -pthread -o "$OUT/test_kaillera_server" \
 	"$HERE/test_kaillera_server.cpp" "$SRC/native.cpp" \
-	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" "$SRC/n02/core/p2p_instruction.cpp" \
+	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" \
 	"$SRC/n02/kcore/kaillera_core.cpp" 2>"$OUT/build2.log" || { cat "$OUT/build2.log"; exit 2; }
 
 run_pair() {
@@ -29,7 +29,9 @@ run_pair() {
 	timeout 60 "$OUT/test_kaillera_p2p" "$guest" 127.0.0.1 "$PORT" >"$OUT/$guest.log" 2>&1
 	local gc=$?
 	if [ "$guest" = joinbad ]; then kill $hp 2>/dev/null; wait $hp 2>/dev/null; hc=0
-		if grep -q "peers connected" "$OUT/host.log"; then echo "FAIL: host saw the refused peer join"; hc=1; fi
+		# n02 v0.18 peer-to-peer sends the game after the login, so the host sees the peer join and
+		# leave again; it must never start a game with it.
+		if grep -q "PASS: gameCallback called" "$OUT/host.log"; then echo "FAIL: host started a game with the refused peer"; hc=1; fi
 	else timeout 60 tail --pid=$hp -f /dev/null; wait $hp; hc=$?; fi
 	cat "$OUT/host.log" "$OUT/$guest.log"
 	echo "host exit $hc, $guest exit $gc"

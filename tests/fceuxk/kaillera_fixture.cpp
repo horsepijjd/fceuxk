@@ -8,6 +8,8 @@
 //   FKFIX_SESSION  shared memory name        FKFIX_PLAYER   1-4 (0 = list only, no game)
 //   FKFIX_PLAYERS  players in the game       FKFIX_DELAY    frame delay (default 3)
 //   FKFIX_GAME     substring of the game title to start (default: first game)
+//   FKFIX_STARTUP_WINDOW  calls at the start of a game that behave like n02 v0.18 (default 60):
+//                  the call-0 value is sent instead of the given one and returned in every slot
 //   FKFIX_LOG      log file
 // The window ("Kaillera fixture") stays open after the game until it gets WM_CLOSE.
 
@@ -50,6 +52,7 @@ struct Shared
 	volatile LONG endTick[4];
 	volatile LONG chatCount;
 	ChatMsg chat[kChat];
+	char nicks[4][32];           // each player's nick (n02.ini nick=, like n02)
 	unsigned char ring[kRing][4][kSlot];
 };
 
@@ -62,6 +65,8 @@ Shared *shared;
 int me = -1;                    // player index 0-3
 int players = 0;
 int delay = 3;
+int startupWindow = 60;        // n02 v0.18: the first 60 calls repeat the call-0 value
+std::vector<unsigned char> firstValue;
 LONG calls = 0;
 int gameSize = 0;                // the value size of this game (Kaillera servers need a fixed size)
 LONG chatSeen = 0;
@@ -91,6 +96,8 @@ std::string Env(const char *name)
 
 std::string Nick(int index)
 {
+	if (shared && index >= 0 && index < 4 && shared->nicks[index][0])
+		return std::string(shared->nicks[index], strnlen(shared->nicks[index], sizeof(shared->nicks[index])));
 	char buf[32];
 	snprintf(buf, sizeof(buf), "fixture-p%d", index + 1);
 	return buf;
@@ -223,6 +230,8 @@ extern "C" __declspec(dllexport) int WINAPI kailleraSelectServerDialog(HWND pare
 	Log("games: %d", count);
 	me = atoi(Env("FKFIX_PLAYER").c_str()) - 1;
 	players = atoi(Env("FKFIX_PLAYERS").c_str());
+	if (!Env("FKFIX_STARTUP_WINDOW").empty())
+		startupWindow = atoi(Env("FKFIX_STARTUP_WINDOW").c_str());
 	if (!Env("FKFIX_DELAY").empty())
 		delay = atoi(Env("FKFIX_DELAY").c_str());
 	if (players < 1 || players > 4 || me >= players)
@@ -234,6 +243,21 @@ extern "C" __declspec(dllexport) int WINAPI kailleraSelectServerDialog(HWND pare
 		shared = mapping ? (Shared *)MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)) : NULL;
 		if (!shared)
 			me = -1;
+	}
+	if (me >= 0)
+	{
+		// The nick a real n02 would use: [kaillera] nick= of the n02.ini beside the DLL.
+		char path[MAX_PATH], nick[32] = {0};
+		DWORD n = GetModuleFileNameA(module, path, MAX_PATH);
+		while (n > 0 && path[n - 1] != '\\')
+			n--;
+		if (n > 0 && n + 8 < MAX_PATH)
+		{
+			strcpy(path + n, "n02.ini");
+			GetPrivateProfileStringA("kaillera", "nick", "", nick, sizeof(nick), path);
+		}
+		memcpy(shared->nicks[me], nick, sizeof(nick));
+		Log("nick: %s", nick);
 	}
 	calls = 0;
 	gameSize = 0;
@@ -284,6 +308,9 @@ extern "C" __declspec(dllexport) int WINAPI kailleraModifyPlayValues(void *value
 	}
 	gameSize = size;
 	const LONG c = calls++;
+	if (c == 0)
+		firstValue.assign((unsigned char *)values, (unsigned char *)values + size);
+	const bool window = c < startupWindow;
 	// The ring is shared: wait until every active player has read the slot we overwrite.
 	DWORD start = GetTickCount();
 	for (;;)
@@ -300,7 +327,7 @@ extern "C" __declspec(dllexport) int WINAPI kailleraModifyPlayValues(void *value
 			return -1;
 		Sleep(1);
 	}
-	memcpy(shared->ring[c % kRing][me], values, size);
+	memcpy(shared->ring[c % kRing][me], window ? (const void *)&firstValue[0] : values, size);
 	MemoryBarrier();
 	InterlockedExchange(&shared->written[me], c + 1);
 	PollChat();
@@ -308,6 +335,14 @@ extern "C" __declspec(dllexport) int WINAPI kailleraModifyPlayValues(void *value
 	if (c < delay)
 		return 0;
 	const LONG tick = c - delay;
+	if (window)
+	{
+		// n02 v0.18 returns its own first value in every slot; the real tick is never returned.
+		for (int p = 0; p < players; p++)
+			memcpy((unsigned char *)values + p * size, &firstValue[0], size);
+		InterlockedExchange(&shared->consumed[me], tick + 1);
+		return players * size;
+	}
 	start = GetTickCount();
 	for (;;)
 	{
