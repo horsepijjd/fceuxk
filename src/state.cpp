@@ -39,6 +39,7 @@
 #include "zlib.h"
 #include "driver.h"
 #include "profiler.h"
+#include "fceuxk/session.h"
 #ifdef _S9XLUA_H
 #include "fceulua.h"
 #endif
@@ -1095,6 +1096,9 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 		return;
 	}
 	if(!FCEU_IsValidUI(FCEUI_LOADSTATE)) return;
+	// FCEUXK: an online session may refuse the load or prepare for it (Kaillera stops its
+	// automatic movie, then sends the loaded state to the other players).
+	if(!FK_SessionBeforeUserStateLoad()) return;
 
 	stateShow = 0;
 	loadStateFailed = 0;
@@ -1114,6 +1118,7 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 	if (fname != NULL && !CheckFileExists(fname))
 	{
 		loadStateFailed = 1;
+		FK_SessionAfterUserStateLoad(false);
 		return; // state doesn't exist; exit cleanly
 	}
 
@@ -1152,6 +1157,7 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 	{
 		loadStateFailed = 1;
 	}
+	FK_SessionAfterUserStateLoad(!loadStateFailed); // FCEUXK
 }
 
 void FCEU_DrawSaveStates(uint8 *XBuf)

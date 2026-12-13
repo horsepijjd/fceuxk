@@ -41,6 +41,7 @@ bool showOnScreen = true;
 bool recordToMovie = true;
 FK_ChatSender sender = NULL;
 void *senderUser = NULL;
+bool senderEchoes = false;     // the transport returns sent lines through FK_ChatReceive
 FK_ChatHotkeyFn hotkeyFn = NULL;
 void *hotkeyUser = NULL;
 
@@ -162,6 +163,12 @@ void FK_ChatSetSender(FK_ChatSender fn, void *user)
 {
 	sender = fn;
 	senderUser = user;
+	senderEchoes = false;
+}
+
+void FK_ChatSetSenderEchoes(bool echoes)
+{
+	senderEchoes = echoes && sender != NULL;
 }
 
 std::string FK_ChatLocalName(void)
@@ -198,7 +205,8 @@ void FK_ChatReceive(int player, const char *name, const char *message)
 	if (showOnScreen)
 		Show(line);
 	Record(line);
-	if (FK_MatterbridgeEnabled(FK_MATTERBRIDGE_HOST))
+	// Lines that came from Matterbridge (forwarded by the host) are not sent back to it.
+	if (FK_MatterbridgeEnabled(FK_MATTERBRIDGE_HOST) && who.compare(0, strlen(FK_MATTERBRIDGE_PREFIX), FK_MATTERBRIDGE_PREFIX) != 0)
 		FK_MatterbridgeSend(FK_MATTERBRIDGE_HOST, who.c_str(), text.c_str());
 }
 
@@ -233,6 +241,8 @@ bool FK_ChatSubmit(const char *message)
 			FK_ChatSystem("Chat could not be sent.");
 			return false;
 		}
+		if (senderEchoes)
+			return true;  // shown and recorded when the transport delivers it back
 		const std::string line = name + ": " + text;
 		if (showOnScreen)
 			Show(line);   // local echo
@@ -420,6 +430,14 @@ void FK_ChatPoll(void)
 		FK_MatterbridgeMode mode = FK_MatterbridgeEnabled(FK_MATTERBRIDGE_HOST) ? FK_MATTERBRIDGE_HOST : FK_MATTERBRIDGE_OFFLINE;
 		if (!FK_MatterbridgeReceive(mode, line))
 			break;
+		if (mode == FK_MATTERBRIDGE_HOST && sender && senderEchoes)
+		{
+			// Native netplay: the line reaches every peer (and this one) at the same frame.
+			const size_t colon = line.find(": ");
+			if (colon != std::string::npos)
+				sender(line.substr(0, colon).c_str(), line.substr(colon + 2).c_str(), senderUser);
+			continue;
+		}
 		if (showOnScreen)
 			Show(line);
 		Record(line);

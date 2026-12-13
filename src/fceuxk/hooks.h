@@ -17,5 +17,8 @@ void FK_HookShutdown(void);              // FCEUI_Kill
 void FK_HookLocalInput(uint8_t joy[4]);
 // False while the chat prompt is open: hotkey actions must not run.
 bool FK_HookEmuCommandsAllowed(void);
+// True while native netplay re-simulates a frame after a rollback: FCEUI_Emulate then skips
+// output (picture, sound, AVI/WAV), HUD, tool windows and script callbacks.
+bool FK_HookSilentFrame(void);
 
 #endif

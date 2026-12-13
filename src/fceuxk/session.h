@@ -86,6 +86,22 @@ void FK_SessionExchangeInput(uint8_t joy[4]);   // core hook (input.cpp)
 typedef bool (*FK_SessionUiFilter)(int ui, void *user);
 void FK_SessionSetUiFilter(FK_SessionUiFilter fn, void *user);
 bool FK_SessionAllowsUI(int ui);                // core hook (FCEU_IsValidUI)
+// The policy used when no filter is installed (filters call it for actions they do not handle).
+bool FK_SessionDefaultAllowsUI(int ui);
+bool FK_SessionUiIsStateLoad(int ui);           // FCEUI_LOADSTATE or FCEUI_QUICKLOAD
+
+// ---- user state loads (FCEUI_LoadState) -------------------------------------------------------
+// When the UI filter allowed a user's state load, FCEUI_LoadState calls before() first (return
+// false to cancel) and after(ok) once the load finished or failed. Removed by FK_SessionEnd.
+typedef bool (*FK_StateLoadBeforeFn)(void *user);
+typedef void (*FK_StateLoadAfterFn)(bool ok, void *user);
+void FK_SessionSetStateLoadHooks(FK_StateLoadBeforeFn before, FK_StateLoadAfterFn after, void *user);
+bool FK_SessionBeforeUserStateLoad(void);       // core hook (state.cpp)
+void FK_SessionAfterUserStateLoad(bool ok);     // core hook (state.cpp)
+
+// Power-cycles the console for a synchronized start: every peer calls it after FK_SettingsApply
+// (player 1's RAM init seed is kept) and before FK_SessionApplyBattery. Requires a session.
+bool FK_SessionPowerCycle(void);
 
 // ---- save prevention -------------------------------------------------------------------------
 // True while battery (.sav) and FDS disk saves must not be written: during a session as a
