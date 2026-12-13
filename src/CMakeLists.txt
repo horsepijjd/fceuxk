@@ -666,6 +666,8 @@ set(SRC_FCEUXK
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/matterbridge.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/hooks.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/selftest.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera_sync.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera_glue.cpp
 	${FK_ROMDB_CPP}
 )
 list(APPEND SRC_CORE ${SRC_FCEUXK})

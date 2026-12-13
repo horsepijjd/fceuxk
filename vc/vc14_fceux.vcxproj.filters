@@ -754,6 +754,15 @@
     <ClCompile Include="..\src\drivers\win\fk_core.cpp">
       <Filter>fceuxk</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\fceuxk\kaillera_sync.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\kaillera_glue.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\drivers\win\fk_kaillera.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\fceuxk\session.cpp">
       <Filter>fceuxk</Filter>
     </ClCompile>
@@ -1642,6 +1651,15 @@
     <ClInclude Include="..\src\drivers\win\fk_core.h">
       <Filter>fceuxk</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\fceuxk\kaillera_sync.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\win\fk_kaillera.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\win\fk_kaillera_res.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\drivers\win\fk_core_res.h">
       <Filter>fceuxk</Filter>
     </ClInclude>
@@ -1801,6 +1819,9 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\drivers\win\fk_core.rc">
+      <Filter>fceuxk</Filter>
+    </ResourceCompile>
+    <ResourceCompile Include="..\src\drivers\win\fk_kaillera.rc">
       <Filter>fceuxk</Filter>
     </ResourceCompile>
     <ResourceCompile Include="..\src\drivers\win\res.rc">

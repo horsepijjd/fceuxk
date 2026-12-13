@@ -39,6 +39,7 @@
 #include "zlib.h"
 #include "driver.h"
 #include "profiler.h"
+#include "fceuxk/session.h"
 #ifdef _S9XLUA_H
 #include "fceulua.h"
 #endif
@@ -1095,6 +1096,23 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 		return;
 	}
 	if(!FCEU_IsValidUI(FCEUI_LOADSTATE)) return;
+	// FCEUXK: an online session may refuse the load or prepare for it (Kaillera stops its
+	// automatic movie, then sends the loaded state to the other players). A slot's file name can
+	// include the name of the movie being recorded, so it is resolved before the movie stops.
+	std::string fkSlotFile;
+	if (FK_SessionActive() && fname == NULL)
+	{
+		fkSlotFile = FCEU_MakeFName(FCEUMKF_STATE, (saveStateBank * 10) + CurrentState, 0);
+		fname = fkSlotFile.c_str();
+	}
+	if (FK_SessionActive() && !CheckFileExists(fname))
+	{
+		loadStateFailed = 1;
+		if (display_message)
+			FCEU_DispMessage("Savestate file not found.", 0);
+		return;
+	}
+	if(!FK_SessionBeforeUserStateLoad()) return;
 
 	stateShow = 0;
 	loadStateFailed = 0;
@@ -1114,6 +1132,7 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 	if (fname != NULL && !CheckFileExists(fname))
 	{
 		loadStateFailed = 1;
+		FK_SessionAfterUserStateLoad(false);
 		return; // state doesn't exist; exit cleanly
 	}
 
@@ -1152,6 +1171,7 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 	{
 		loadStateFailed = 1;
 	}
+	FK_SessionAfterUserStateLoad(!loadStateFailed); // FCEUXK
 }
 
 void FCEU_DrawSaveStates(uint8 *XBuf)

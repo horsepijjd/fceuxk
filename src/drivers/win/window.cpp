@@ -30,6 +30,7 @@
 #include "../../fceuxk/version.h"
 #include "../../fceuxk/session.h"
 #include "fk_core.h"
+#include "fk_kaillera.h"
 #include "../../video.h" //adelikat: For ScreenshotAs Get/Set functions
 #include "../../debugsymboltable.h"
 #include "window.h"
@@ -1748,6 +1749,9 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 			// FCEUXK: Netplay > Send Chat, Matterbridge..., Automatic Movies and Chat...
 			if (FK_CoreWinCommand(hWnd, (WORD)wParam))
 				break;
+			// FCEUXK: Kaillera..., Kaillera Options..., and Disconnect while a Kaillera game runs
+			if (FK_KailleraWinCommand(hWnd, (WORD)wParam))
+				break;
 
 			// A menu item from the recent files menu was clicked.
 			if(wParam >= MENU_FIRST_RECENT_FILE && wParam < MENU_FIRST_RECENT_FILE + MAX_NUMBER_OF_RECENT_FILES)
@@ -2765,6 +2769,7 @@ int CreateMainWindow()
 	AdjustWindowRectEx(&tmp, WS_OVERLAPPEDWINDOW, 1, 0);
 
 	fceumenu = LoadMenu(fceu_hInstance,"FCEUMENU");
+	FK_KailleraWinInitMenu(fceumenu); // FCEUXK: Netplay > Kaillera Options...
 	UpdateMenuHotkeys(FCEUMENU_MAIN);
 	recentmenu = CreateMenu();
 	recentluamenu = CreateMenu();
