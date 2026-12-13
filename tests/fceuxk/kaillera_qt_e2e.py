@@ -70,6 +70,16 @@ def test_rom(tag=7):
     return bytes(rom)
 
 
+def incompressible_sav(i):
+    """Pseudo-random 8 KB battery save (same generator as run_kaillera_e2e.ps1): the slowest to transfer."""
+    x = (i * 2654435761) % 4294967296
+    out = bytearray(8192)
+    for k in range(8192):
+        x = (x * 1664525 + 1013904223) % 4294967296
+        out[k] = x >> 24
+    return bytes(out)
+
+
 ROM = test_rom()
 TITLE = "Kaillera Test [%08X]" % (zlib.crc32(ROM) & 0xFFFFFFFF)
 STATE_AT, CHAT_AT, DISCONNECT_AT = 300, 600, 900
@@ -139,7 +149,7 @@ def run(exe, out, scenario, n, base_port):
             os.makedirs(os.path.join(d, sub), exist_ok=True)
         with open(os.path.join(d, "roms", "Kaillera Test.nes"), "wb") as f:
             f.write(ROM)
-        sav = bytes(((i * 17 + k) & 0xFF) for k in range(8192))
+        sav = incompressible_sav(i)
         with open(os.path.join(d, "cfg", "sav", "Kaillera Test.sav"), "wb") as f:
             f.write(sav)
         host = i == 1
@@ -183,6 +193,7 @@ def run(exe, out, scenario, n, base_port):
             "FCEUX_ROM_PATH": os.path.join(d, "roms"),
             "FCEUXK_KAILLERA_AUTO": spec,
             "FCEUXK_KAILLERA_TRACE": os.path.join(d, "trace.txt"),
+            "FCEUXK_KAILLERA_TIMING": os.path.join(d, "timing.txt"),
             "FCEUXK_KAILLERA_TEST_INPUT": str(i * 7919 + n),
             "QT_QPA_PLATFORM": env.get("QT_QPA_PLATFORM", "xcb"),
             "SDL_AUDIODRIVER": "dummy",
@@ -302,6 +313,15 @@ def run(exe, out, scenario, n, base_port):
         ports = movie_ports(alltext)
         check(all(ports[k] > 0 for k in range(n)), who + "input of every player in the movie (%s frames with buttons)"
               % "/".join(str(x) for x in ports[:n]))
+        # Synchronization timing (FCEUXK_KAILLERA_TIMING): startup (hellos with player 1's battery), state.
+        timing = os.path.join(c["dir"], "timing.txt")
+        lines = open(timing).read().split("\n") if os.path.exists(timing) else []
+        for line in lines:
+            f = line.split()
+            if len(f) == 4:
+                print("  %s%s: %s bytes in %s ticks, %s s (%.3f s per KB)" % (who, f[0], f[3], f[1], f[2], float(f[2]) * 1024 / max(1, int(f[3]))))
+        check(sum(1 for l in lines if l.startswith("startup ")) == 1 and sum(1 for l in lines if l.startswith("state ")) == 1,
+              who + "timing of the startup and the savestate transfer logged")
         cfg = open(os.path.join(c["dir"], "cfg", "fceux.cfg"), errors="replace").read()
         if c["i"] > 1:
             now = open(os.path.join(c["dir"], "cfg", "sav", "Kaillera Test.sav"), "rb").read()
