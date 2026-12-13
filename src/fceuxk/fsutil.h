@@ -28,6 +28,7 @@ bool FK_ReadFile(const std::string &path, std::vector<uint8_t> &out, size_t limi
 bool FK_WriteFileAtomic(const std::string &path, const void *data, size_t size);
 bool FK_ListDirectory(const std::string &dir, std::vector<FK_DirEntry> &out);
 bool FK_MakeDirectory(const std::string &dir);
+bool FK_DeleteFile(const std::string &path);
 
 std::string FK_PathJoin(const std::string &dir, const std::string &name);
 std::string FK_PathDirectory(const std::string &path);   // without trailing separator

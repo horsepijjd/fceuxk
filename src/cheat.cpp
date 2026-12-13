@@ -20,6 +20,7 @@
 
 
 #include "types.h"
+#include "fceuxk/session.h"
 #include "x6502.h"
 #include "cheat.h"
 #include "fceu.h"
@@ -662,6 +663,9 @@ int FCEUI_ToggleCheat(uint32 which)
 
 int FCEUI_GlobalToggleCheat(int global_enabled)
 {
+	// FCEUXK: cheats stay off during online sessions.
+	if ((globalCheatDisabled != 0) == (global_enabled != 0) && !FK_SettingsChangeAllowed())
+		return 0;
 	unsigned int _numsubcheats = numsubcheats;
 	globalCheatDisabled = !global_enabled;
 	RebuildSubCheats();

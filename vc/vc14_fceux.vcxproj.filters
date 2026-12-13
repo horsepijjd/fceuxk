@@ -692,6 +692,21 @@
     <ClCompile Include="..\src\drivers\win\fk_core.cpp">
       <Filter>fceuxk</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\fceuxk\session.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\chat.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\automovie.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\matterbridge.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\fceuxk\hooks.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\utils\xstring.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -1563,6 +1578,21 @@
       <Filter>fceuxk</Filter>
     </ClInclude>
     <ClInclude Include="..\src\drivers\win\fk_core_res.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\session.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\chat.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\automovie.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\matterbridge.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\hooks.h">
       <Filter>fceuxk</Filter>
     </ClInclude>
     <ClInclude Include="..\src\cart.h">

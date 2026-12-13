@@ -653,6 +653,11 @@ set(SRC_FCEUXK
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romdb.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/fsutil.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/romcatalog.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/session.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/chat.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/automovie.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/matterbridge.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/hooks.cpp
 	${FK_ROMDB_CPP}
 )
 list(APPEND SRC_CORE ${SRC_FCEUXK})

@@ -19,6 +19,8 @@
  */
 
 #include "types.h"
+#include "fceuxk/session.h"
+#include <vector>
 #include "x6502.h"
 #include "fceu.h"
 #include "fds.h"
@@ -987,22 +989,27 @@ int FDSLoad(const char *name, FCEUFILE *fp) {
 }
 
 void FDSClose(void) {
-	FILE *fp;
+	FILE *fp = NULL;
 	int x;
 	isFDS = false;
 
 	if (!DiskWritten) return;
 
-	const std::string &fn = FCEU_MakeFName(FCEUMKF_FDS, 0, 0);
-	if (!(fp = FCEUD_UTF8fopen(fn.c_str(), "wb"))) {
-		return;
-	}
-
-	for (x = 0; x < TotalSides; x++) {
-		if (fwrite(diskdata[x], 1, 65500, fp) != 65500) {
-			FCEU_PrintError("Error saving FDS image!");
-			fclose(fp);
+	// FCEUXK: never overwrite the user's disk save with someone else's (netplay, movies).
+	if (FK_SaveBlocked()) {
+		FCEU_printf("FDS disk save not written: %s.\n", FK_SaveBlockedReason());
+	} else {
+		const std::string &fn = FCEU_MakeFName(FCEUMKF_FDS, 0, 0);
+		if (!(fp = FCEUD_UTF8fopen(fn.c_str(), "wb"))) {
 			return;
+		}
+
+		for (x = 0; x < TotalSides; x++) {
+			if (fwrite(diskdata[x], 1, 65500, fp) != 65500) {
+				FCEU_PrintError("Error saving FDS image!");
+				fclose(fp);
+				return;
+			}
 		}
 	}
 
@@ -1022,5 +1029,34 @@ void FDSClose(void) {
 	if(CHRRAM)
 		free(CHRRAM);
 	CHRRAM = NULL;
-	fclose(fp);
+	if (fp)
+		fclose(fp);
+}
+
+// FCEUXK: current disk sides (TotalSides * 65500 bytes) for netplay save transfer.
+bool FDS_ExportDisks(std::vector<uint8> &out)
+{
+	out.clear();
+	if (!isFDS || TotalSides < 1 || TotalSides > 8)
+		return false;
+	for (int x = 0; x < TotalSides; x++) {
+		if (!diskdata[x])
+			return false;
+		out.insert(out.end(), diskdata[x], diskdata[x] + 65500);
+	}
+	return true;
+}
+
+// FCEUXK: replaces the disk sides in memory (size must match the loaded image).
+bool FDS_ImportDisks(const uint8 *data, size_t size)
+{
+	if (!isFDS || !data || TotalSides < 1 || TotalSides > 8 || size != (size_t)TotalSides * 65500)
+		return false;
+	for (int x = 0; x < TotalSides; x++) {
+		if (!diskdata[x])
+			return false;
+	}
+	for (int x = 0; x < TotalSides; x++)
+		memcpy(diskdata[x], data + (size_t)x * 65500, 65500);
+	return true;
 }

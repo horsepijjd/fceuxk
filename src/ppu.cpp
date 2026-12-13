@@ -20,6 +20,7 @@
  */
 
 #include "types.h"
+#include "fceuxk/session.h"
 #include "x6502.h"
 #include "fceu.h"
 #include "ppu.h"
@@ -1413,7 +1414,14 @@ typedef struct {
 } SPRB;
 
 void FCEUI_DisableSpriteLimitation(int a) {
+	if ((maxsprites != 8) != (a != 0) && !FK_SettingsChangeAllowed())
+		return; // FCEUXK: synchronized during online sessions
 	maxsprites = a ? 64 : 8;
+}
+
+// FCEUXK: read back the sprite limit setting for netplay settings sync.
+bool FCEUI_GetDisableSpriteLimitation(void) {
+	return maxsprites != 8;
 }
 
 static uint8 numsprites, SpriteBlurp;

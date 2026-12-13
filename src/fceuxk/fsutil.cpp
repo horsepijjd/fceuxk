@@ -182,6 +182,15 @@ bool FK_MakeDirectory(const std::string &dir)
 #endif
 }
 
+bool FK_DeleteFile(const std::string &path)
+{
+#ifdef _WIN32
+	return DeleteFileW(Wide(path).c_str()) != 0;
+#else
+	return unlink(path.c_str()) == 0;
+#endif
+}
+
 static bool IsSeparator(char c)
 {
 #ifdef _WIN32
