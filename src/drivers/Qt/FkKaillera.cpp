@@ -125,7 +125,7 @@ std::mutex requestLock;
 std::string requestReason;
 
 // Emulator thread.
-bool lastWait = false;
+int waits = 0;   // consecutive synchronization ticks the client answered with 0
 bool inFrame = false;
 int frameCounterBefore = 0;
 uint64_t frames = 0;
@@ -501,7 +501,8 @@ void StartGame(const std::string &title, int player, int players)
 			if (FK_KailleraBegin(transport, g, &error))
 			{
 				endRequested = false;
-				lastWait = inFrame = false;
+				waits = 0;
+				inFrame = false;
 				frames = 0;
 				lastMode = -1;
 				shownStatus.clear();
@@ -634,7 +635,7 @@ int FkQtKailleraEmuStep(void)
 		inFrame = true;
 		return FKQT_KAILLERA_FRAME;
 	}
-	lastWait = FK_KailleraSyncStep() == FK_KSync::STEP_WAIT;
+	waits = FK_KailleraSyncStep() == FK_KSync::STEP_WAIT ? waits + 1 : 0;
 	return FKQT_KAILLERA_TICK;
 }
 
@@ -649,11 +650,12 @@ void FkQtKailleraAfterFrame(void)
 
 void FkQtKailleraAfterTick(void)
 {
-	if (lastWait)
-	{
-		lastWait = false;
+	// The client answers 0 only while it buffers its frame delay at the start of a game (each
+	// call still sends a value) and blocks otherwise, so the next tick follows at once, like
+	// Snes9x++ and the Win32 port: a sleep here delays every player in the lockstep. Sleep only
+	// if the client keeps answering 0, so a misbehaving one cannot spin the CPU.
+	if (waits > 64)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
 }
 
 bool FkQtKailleraGameOpen(void)
