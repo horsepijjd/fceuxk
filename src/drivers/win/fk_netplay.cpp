@@ -32,7 +32,7 @@ void _updateWindow(void);       // main.cpp
 HWND netwin = 0;
 
 // ---- fceux.cfg -------------------------------------------------------------------------------------
-// Strings are UTF-8, except the certificate paths (ANSI: the TLS code opens them with fopen).
+// Strings are UTF-8 (certificate paths too; older builds stored those as ANSI, see CertificatePath).
 static int fkNetHost = 1;
 static char *fkNetAddress = NULL;
 static int fkNetPort = kDefaultPort;
@@ -118,6 +118,8 @@ static void SetChoiceAt(int &packed, int index, int choice)
 	packed = (packed & ~(3 << (2 * index))) | ((Clamp(choice, 0, 2)) << (2 * index));
 }
 
+static std::string CertificatePath(const char *slot);
+
 static EncryptionSettings EncryptionFromConfig(void)
 {
 	EncryptionSettings e;
@@ -127,8 +129,8 @@ static EncryptionSettings EncryptionFromConfig(void)
 		e.ciphers[i] = ChoiceAt(fkNetCiphers, i);
 	for (int i = 0; i < kGroupCount; i++)
 		e.groups[i] = ChoiceAt(fkNetGroups, i);
-	e.certificateFile = Cfg(fkNetCertificate);
-	e.privateKeyFile = Cfg(fkNetPrivateKey);
+	e.certificateFile = CertificatePath(fkNetCertificate);
+	e.privateKeyFile = CertificatePath(fkNetPrivateKey);
 	if (e.privateKeyFile.empty())
 		e.privateKeyFile = e.certificateFile;
 	e.fallbackToGeneratedCertificate = fkNetCertFallback != 0;
@@ -158,6 +160,16 @@ static std::string Narrow(const std::wstring &w, UINT cp = CP_UTF8)
 
 static std::string AcpToUtf8(const std::string &s) { return Narrow(Wide(s, CP_ACP)); }
 static std::string Utf8ToAcp(const std::string &s) { return Narrow(Wide(s), CP_ACP); }
+
+// Certificate paths are stored as UTF-8. Older builds stored ANSI paths; those are converted.
+static std::string CertificatePath(const char *slot)
+{
+	if (!slot || !*slot)
+		return std::string();
+	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, slot, -1, NULL, 0) > 0)
+		return slot;
+	return AcpToUtf8(slot);
+}
 
 static std::string GetText(HWND dlg, int id)
 {
@@ -801,7 +813,7 @@ static void UpdateAdvanced(void)
 	SetText(dlg, IDC_FKN_ALGO_STATUS, !cipher ? "Allow at least one cipher suite." :
 		!group ? "Allow at least one key exchange group." : "");
 	SetText(dlg, IDC_FKN_CERT_STATUS, fkNetCertificate && *fkNetCertificate ?
-		"Custom certificate: " + AcpToUtf8(fkNetCertificate) :
+		"Custom certificate: " + CertificatePath(fkNetCertificate) :
 		std::string("A certificate is generated for each hosted game; guests trust it on first use."));
 }
 
@@ -818,27 +830,28 @@ static void ChooseCertificate(HWND dlg)
 	DestroyMenu(menu);
 	if (choice == 1)
 	{
-		char cert[MAX_PATH] = "", key[MAX_PATH] = "";
-		if (fkNetCertificate)
-			lstrcpynA(cert, fkNetCertificate, MAX_PATH);
-		OPENFILENAMEA ofn;
+		// UTF-8 in fceux.cfg; the TLS code opens the files with wide paths.
+		WCHAR cert[MAX_PATH] = L"", key[MAX_PATH] = L"";
+		lstrcpynW(cert, Wide(CertificatePath(fkNetCertificate)).c_str(), MAX_PATH);
+		OPENFILENAMEW ofn;
 		memset(&ofn, 0, sizeof(ofn));
 		ofn.lStructSize = sizeof(ofn);
 		ofn.hwndOwner = dlg;
-		ofn.lpstrFilter = "PEM files\0*.pem;*.crt;*.key\0All files\0*.*\0";
+		ofn.lpstrFilter = L"PEM files\0*.pem;*.crt;*.key\0All files\0*.*\0";
 		ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-		ofn.lpstrTitle = "Choose the certificate or full chain in PEM format";
+		ofn.lpstrTitle = L"Choose the certificate or full chain in PEM format";
 		ofn.lpstrFile = cert;
 		ofn.nMaxFile = MAX_PATH;
-		if (!GetOpenFileNameA(&ofn))
+		if (!GetOpenFileNameW(&ofn))
 			return;
-		lstrcpynA(key, fkNetPrivateKey && *fkNetPrivateKey ? fkNetPrivateKey : cert, MAX_PATH);
-		ofn.lpstrTitle = "Choose the private key, or the same PEM file if it contains both";
+		const std::string keyPath = CertificatePath(fkNetPrivateKey);
+		lstrcpynW(key, keyPath.empty() ? cert : Wide(keyPath).c_str(), MAX_PATH);
+		ofn.lpstrTitle = L"Choose the private key, or the same PEM file if it contains both";
 		ofn.lpstrFile = key;
-		if (!GetOpenFileNameA(&ofn))
+		if (!GetOpenFileNameW(&ofn))
 			return;
-		SetCfg(fkNetCertificate, cert);
-		SetCfg(fkNetPrivateKey, key);
+		SetCfg(fkNetCertificate, Narrow(cert));
+		SetCfg(fkNetPrivateKey, Narrow(key));
 	}
 	else if (choice == 2)
 	{

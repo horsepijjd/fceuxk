@@ -43,9 +43,23 @@ namespace {
 const char kGeneratedName[] = "FCEUXK Generated Netplay Certificate";
 const uint64_t kHandshakeTimeout = 15000;
 
+// Paths are UTF-8 on every platform. Windows' fopen takes ANSI paths, so the path is widened there.
+FILE* OpenForReading(const std::string& path) {
+#ifdef _WIN32
+	const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, NULL, 0);
+	if (length <= 0) return NULL;
+	std::wstring wide(static_cast<size_t>(length), L'\0');
+	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, &wide[0], length) != length) return NULL;
+	return _wfopen(wide.c_str(), L"rb");
+#else
+	return fopen(path.c_str(), "rb");
+#endif
+}
+
 bool ReadFile(const std::string& path, Bytes& out, size_t limit) {
 	out.clear();
-	FILE* file = fopen(path.c_str(), "rb");
+	if (path.empty()) return false;
+	FILE* file = OpenForReading(path);
 	if (!file) return false;
 	uint8_t buffer[8192];
 	size_t count;

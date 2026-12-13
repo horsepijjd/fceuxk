@@ -1153,6 +1153,8 @@ void TestFinish(int code)
 	exit(code);
 }
 
+void TestNoteLobby(const LobbyInfo &lobby);
+
 // FCEUXK_NETTEST_WAV=1 records the session's sound to netplay.wav beside the log: it must hold
 // exactly the samples of the presented frames (silent rollback frames produce none).
 // FCEUXK_NETTEST_AVI=1 (Win32) records an AVI to netplay.avi beside the log the same way: one
@@ -1162,6 +1164,8 @@ void TestOnGameStarted()
 	if (!t.active)
 		return;
 	t.startFrame = g.controller.NextFrame();
+	if (g.session)
+		TestNoteLobby(g.session->GetLobby());
 	if (Env("FCEUXK_NETTEST_WAV") == "1")
 	{
 		const std::string path = FK_PathJoin(FK_PathDirectory(t.logPath), "netplay.wav");
@@ -1289,11 +1293,9 @@ void TestOnConfirmed(const ConfirmedFrame &frame)
 		t.endRequested = true;   // not from inside the frame controller
 }
 
-void TestOnLobby(const LobbyInfo &lobby)
+// Certificate and directory facts for the test scripts, once per change.
+void TestNoteLobby(const LobbyInfo &lobby)
 {
-	if (!t.active || !t.begun)
-		return;
-	// Certificate and directory facts for the test scripts, once per change.
 	const std::string note = "fingerprint=" + (lobby.hostFingerprint.empty() ? std::string("-") : lobby.hostFingerprint) +
 		" custom-failed=" + (lobby.customCertificateFailed ? "1" : "0") + " directory=" +
 		(lobby.directoryStatus.empty() ? std::string("-") : lobby.directoryStatus);
@@ -1302,6 +1304,13 @@ void TestOnLobby(const LobbyInfo &lobby)
 		t.lastLobbyNote = note;
 		TestLog("LOBBYINFO %s\n", note.c_str());
 	}
+}
+
+void TestOnLobby(const LobbyInfo &lobby)
+{
+	if (!t.active || !t.begun)
+		return;
+	TestNoteLobby(lobby);
 	if (t.startSent || !g.options.host)
 		return;
 	static std::string last;

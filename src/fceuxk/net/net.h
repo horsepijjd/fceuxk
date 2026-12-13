@@ -61,7 +61,8 @@ struct EncryptionSettings {
 	// Preferred entries rank first, then allowed ones, each group in the enum order.
 	Choice ciphers[kCipherCount];
 	Choice groups[kGroupCount];
-	// Host: PEM certificate (or full chain) and unencrypted PEM key. Empty: generated certificate.
+	// Host: PEM certificate (or full chain) and unencrypted PEM key, UTF-8 paths on every platform.
+	// Empty: generated certificate.
 	std::string certificateFile, privateKeyFile;
 	// Host: use a generated certificate if the custom one cannot be loaded (reported in LobbyInfo).
 	bool fallbackToGeneratedCertificate;

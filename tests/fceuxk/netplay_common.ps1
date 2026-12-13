@@ -34,7 +34,7 @@ public static class FkTestUi {
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, StringBuilder l);
 	[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
 	[DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
-	// Visible top-level window of the process with this title (or class when title is null).
+	// Visible top-level window of the process with this title and class (empty: any).
 	public static IntPtr Find(uint pid, string title, string cls) {
 		IntPtr found = IntPtr.Zero;
 		EnumWindows(delegate(IntPtr h, IntPtr l) {
@@ -42,7 +42,7 @@ public static class FkTestUi {
 			if (p == pid && IsWindowVisible(h)) {
 				StringBuilder sb = new StringBuilder(256); GetWindowText(h, sb, 256);
 				StringBuilder cb = new StringBuilder(256); GetClassName(h, cb, 256);
-				if ((title == null || sb.ToString() == title) && (cls == null || cb.ToString() == cls)) { found = h; return false; }
+				if ((string.IsNullOrEmpty(title) || sb.ToString() == title) && (string.IsNullOrEmpty(cls) || cb.ToString() == cls)) { found = h; return false; }
 			}
 			return true;
 		}, IntPtr.Zero);
@@ -60,7 +60,9 @@ public static class FkTestUi {
 	// WM_GETTEXT works across processes for edit controls too (GetWindowText does not).
 	public static string Text(IntPtr h) {
 		int n = (int)SendMessage(h, 0x0E, IntPtr.Zero, IntPtr.Zero);
-		StringBuilder sb = new StringBuilder(n + 2); SendMessage(h, 0x0D, (IntPtr)(n + 1), sb); return sb.ToString();
+		// The text may change between the two messages: leave room for a longer one.
+		int size = Math.Max(2 * n + 64, 4096);
+		StringBuilder sb = new StringBuilder(size); SendMessage(h, 0x0D, (IntPtr)(size - 1), sb); return sb.ToString();
 	}
 	// List box rows (LB_GETCOUNT, LB_GETTEXTLEN, LB_GETTEXT are marshaled across processes).
 	public static string[] ListRows(IntPtr h) {
@@ -68,7 +70,7 @@ public static class FkTestUi {
 		List<string> rows = new List<string>();
 		for (int i = 0; i < n; i++) {
 			int len = (int)SendMessage(h, 0x018A, (IntPtr)i, IntPtr.Zero);
-			StringBuilder sb = new StringBuilder(len + 2); SendMessage(h, 0x0189, (IntPtr)i, sb); rows.Add(sb.ToString());
+			StringBuilder sb = new StringBuilder(2 * len + 64); SendMessage(h, 0x0189, (IntPtr)i, sb); rows.Add(sb.ToString());
 		}
 		return rows.ToArray();
 	}
@@ -182,12 +184,70 @@ function Get-FkMovies([string]$dir) {
 	@(Get-ChildItem (Join-Path $dir 'movies') -Filter '*.fm2' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
 }
 
-function Stop-FkPeer($peer, [int]$ms = 15000) {
-	$p = $peer.Process
+function Stop-FkPeer($peer, [int]$ms = 15000) {	$p = $peer.Process
 	if ($p.HasExited) { return $true }
 	$p.Refresh()
 	if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void][FkTestUi]::PostMessage($p.MainWindowHandle, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) }
 	if ($p.WaitForExit($ms)) { return $true }
 	try { $p.Kill() } catch {}
 	return $false
+}
+
+# ---- Win32 netplay dialogs -----------------------------------------------------------------------
+$script:ID_FK_NETPLAY = 46001; $script:ID_FK_WAITING_GAMES = 46003; $script:ID_FK_ENCRYPTION = 46004
+$script:ID_FK_SEND_CHAT = 46006; $script:ID_FK_MATTERBRIDGE = 46007; $script:ID_FK_DISCONNECT = 46009
+$script:IDC_FKN = @{ Host = 46700; Join = 46701; Spectate = 46702; LateJoin = 46703; Rollback = 46704; Port = 46705
+	Address = 46707; Nick = 46708; Protocol = 46711; Status = 46725; ChatLog = 46726; ChatInput = 46727; ChatSend = 46728
+	OpenDirectory = 46730; Connect = 46731; Cancel = 46732; Encryption = 46741; Force = 46742; Fingerprint = 46743
+	Connections = 46744; OpenAdvanced = 46745; SecurityNote = 46746; Certificate = 46779; CertStatus = 46780
+	CertFallback = 46781; Directory = 46801; DirectoryTls = 46802; Refresh = 46803; ListGame = 46804; Games = 46805
+	DirectoryStatus = 46806; JoinListed = 46807 }
+
+# Netplay > Encryption... > Advanced...: returns the Advanced Encryption window.
+function Open-FkAdvancedEncryption($proc) {
+	Invoke-FkMenu $proc $ID_FK_ENCRYPTION
+	$sec = Get-FkWindow $proc 'Netplay Encryption'
+	if ($sec -eq [IntPtr]::Zero) { return [IntPtr]::Zero }
+	Invoke-FkClick $sec $IDC_FKN.OpenAdvanced
+	return (Get-FkWindow $proc 'Advanced Encryption')
+}
+
+# Types a path into an Explorer-style open dialog (the file name box, control 1148) and presses Open.
+function Complete-FkOpenDialog($proc, [string]$title, [string]$path) {
+	$fd = Get-FkWindow $proc $title 8000
+	if ($fd -eq [IntPtr]::Zero) { return $false }
+	$edit = [FkTestUi]::FindChild((Get-FkItem $fd 1148), 'Edit')
+	if ($edit -eq [IntPtr]::Zero) { return $false }
+	[void][FkTestUi]::SendMessage($edit, $WM_SETTEXT, [IntPtr]::Zero, $path)
+	Invoke-FkClick $fd $IDOK
+	$end = [DateTime]::Now.AddSeconds(5)
+	while ([DateTime]::Now -lt $end -and [FkTestUi]::Find([uint32]$proc.Id, $title, '#32770') -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 100 }
+	return $true
+}
+
+# Advanced Encryption > Certificate... > "Choose certificate and key...", then both file pickers.
+# The menu is a TrackPopupMenu: posted arrow and Enter keys select its first item.
+function Set-FkCertificateFiles($proc, [IntPtr]$adv, [string]$cert, [string]$key) {
+	Invoke-FkClick $adv $IDC_FKN.Certificate
+	$menu = Get-FkWindow $proc '' 5000 '#32768'
+	if ($menu -eq [IntPtr]::Zero) { return $false }
+	[void][FkTestUi]::PostMessage($menu, 0x100, [IntPtr]0x28, [IntPtr]0)   # VK_DOWN
+	Start-Sleep -Milliseconds 150
+	[void][FkTestUi]::PostMessage($menu, 0x100, [IntPtr]0x0D, [IntPtr]0)   # VK_RETURN
+	if (-not (Complete-FkOpenDialog $proc 'Choose the certificate or full chain in PEM format' $cert)) { return $false }
+	return (Complete-FkOpenDialog $proc 'Choose the private key, or the same PEM file if it contains both' $key)
+}
+
+# Network Play dialog: host on a port with a nickname (Connect), or join an address.
+function Open-FkNetplay($proc) { Invoke-FkMenu $proc $ID_FK_NETPLAY; return (Get-FkWindow $proc 'Network Play') }
+function Start-FkUiHost($proc, [string]$nick, [int]$port, [switch]$Udp) {
+	$net = Open-FkNetplay $proc
+	if ($net -eq [IntPtr]::Zero) { return $net }
+	Set-FkText $net $IDC_FKN.Nick $nick
+	Set-FkText $net $IDC_FKN.Port "$port"
+	Set-FkCheck $net $IDC_FKN.Host $true; Set-FkCheck $net $IDC_FKN.Join $false; Invoke-FkClick $net $IDC_FKN.Host
+	[void][FkTestUi]::SendMessage((Get-FkItem $net $IDC_FKN.Protocol), 0x14E, [IntPtr]$(if ($Udp) { 1 } else { 0 }), [IntPtr]::Zero)
+	Start-Sleep -Milliseconds 300
+	Invoke-FkClick $net $IDC_FKN.Connect
+	return $net
 }
