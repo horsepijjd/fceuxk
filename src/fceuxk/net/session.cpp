@@ -1587,16 +1587,18 @@ void Session::Impl::GuestTls(uint64_t now) {
 	}
 	if (!trusted) {
 		// Port of ConnectLobby: close while the user decides so the host can admit others.
+		// Copy the fingerprint first: peer belongs to the link that is closed here.
+		const std::string fingerprint = peer.fingerprint;
 		hostCtl.Reset();
 		stage = GTrust;
 		{
 			std::lock_guard<std::mutex> guard(lock);
 			trust = 1;
-			guestLobby.pendingFingerprint = peer.fingerprint;
-			guestLobby.hostFingerprint = peer.fingerprint;
+			guestLobby.pendingFingerprint = fingerprint;
+			guestLobby.hostFingerprint = fingerprint;
 		}
-		PostEvent(EventType::TrustPrompt, -1, peer.fingerprint);
 		PublishGuest();
+		PostEvent(EventType::TrustPrompt, -1, fingerprint);
 		return;
 	}
 	{

@@ -3,7 +3,7 @@
 //
 // Runs hosts, guests and spectators in one process over 127.0.0.1 with a fake deterministic
 // emulator and checks that every peer computes the same frames. Not part of the emulator build;
-// see build.ps1 / run.sh in this directory.
+// see build.ps1 in this directory.
 
 #include <wolfssl/options.h>
 #include <wolfssl/ssl.h>
@@ -855,7 +855,7 @@ void TestCertificates(const std::string& certificateFile, const std::string& key
 			return false;
 		}, 8000);
 		CHECK(prompted, "no trust prompt: %s", guest.session.Error().c_str());
-		CHECK(guest.session.GetLobby().pendingFingerprint == fingerprint, "pending fingerprint");
+		CHECK(guest.session.GetLobby().pendingFingerprint == fingerprint, "pending fingerprint '%s' (phase %d, %s)", guest.session.GetLobby().pendingFingerprint.c_str(), static_cast<int>(guest.session.GetPhase()), guest.session.Error().c_str());
 		guest.session.ConfirmFingerprint(true);
 		CHECK(WaitJoined(guest), "join after trust: %s", guest.session.Error().c_str());
 		CHECK(guest.session.GetLobby().hostFingerprint == fingerprint, "guest fingerprint");
