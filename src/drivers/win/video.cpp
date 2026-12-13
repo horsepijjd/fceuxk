@@ -19,6 +19,7 @@
 */
 
 #include "video.h"
+#include "../../fceuxk/session.h"
 #include "../../drawing.h"
 #include "gui.h"
 #include "../../fceu.h"
@@ -1257,6 +1258,8 @@ INT_PTR CALLBACK VideoConCallB(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 
 		if(eoptions&EO_NOSPRLIM)
 			CheckDlgButton(hwndDlg,IDC_VIDEOCONFIG_NO8LIM,BST_CHECKED);
+		if(FK_SettingsLocked()) // FCEUXK: synchronized during online sessions
+			EnableWindow(GetDlgItem(hwndDlg,IDC_VIDEOCONFIG_NO8LIM),FALSE);
 
 		char buf[1024] = "Full Screen";
 		if (FCEUD_CommandMapping[EMUCMD_MISC_TOGGLEFULLSCREEN].NumC)
@@ -1326,7 +1329,9 @@ gornk:
 				else
 					eoptions &= ~EO_TVASPECT;
 
-				if(IsDlgButtonChecked(hwndDlg,IDC_VIDEOCONFIG_NO8LIM)==BST_CHECKED)
+				if(FK_SettingsLocked())
+					; // FCEUXK: keep the user's choice; the session uses player 1's
+				else if(IsDlgButtonChecked(hwndDlg,IDC_VIDEOCONFIG_NO8LIM)==BST_CHECKED)
 					eoptions|=EO_NOSPRLIM;
 				else
 					eoptions&=~EO_NOSPRLIM;

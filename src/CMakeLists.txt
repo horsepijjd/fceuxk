@@ -658,6 +658,7 @@ set(SRC_FCEUXK
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/automovie.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/matterbridge.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/hooks.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/selftest.cpp
 	${FK_ROMDB_CPP}
 )
 list(APPEND SRC_CORE ${SRC_FCEUXK})

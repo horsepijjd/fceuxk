@@ -28,6 +28,8 @@
 #include "../../cheat.h" //adelikat: For FCEU_LoadGameCheats()
 #include "../../version.h"
 #include "../../fceuxk/version.h"
+#include "../../fceuxk/session.h"
+#include "fk_core.h"
 #include "../../video.h" //adelikat: For ScreenshotAs Get/Set functions
 #include "../../debugsymboltable.h"
 #include "window.h"
@@ -1390,6 +1392,11 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 	char TempArray[2048];
 	PCOPYDATASTRUCT pcData;
 
+	// FCEUXK: while the chat prompt is open it takes the keyboard (no menu keys, no accelerators).
+	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP ||
+		msg == WM_CHAR || msg == WM_SYSCHAR) && FK_CoreWinKeyMessage(hWnd, msg, wParam, lParam))
+		return 0;
+
 	switch(msg)
 	{
 	case WM_COPYDATA:
@@ -1735,6 +1742,10 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 		if(HIWORD(wParam) == 0 || HIWORD(wParam) == 1)
 		{
 			wParam &= 0xFFFF;
+
+			// FCEUXK: Netplay > Send Chat, Matterbridge..., Automatic Movies and Chat...
+			if (FK_CoreWinCommand(hWnd, (WORD)wParam))
+				break;
 
 			// A menu item from the recent files menu was clicked.
 			if(wParam >= MENU_FIRST_RECENT_FILE && wParam < MENU_FIRST_RECENT_FILE + MAX_NUMBER_OF_RECENT_FILES)
@@ -2168,6 +2179,8 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 				FCEU_TogglePPU();
 				break;
 			case MENU_GAME_GENIE:
+				if (!FK_SettingsChangeAllowed()) // FCEUXK: off during online sessions
+					break;
 				genie ^= 1;
 				FCEUI_SetGameGenie(genie!=0);
 				UpdateCheckedMenuItems();
@@ -2185,6 +2198,8 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 			case MENU_RAMINIT_FF:
 			case MENU_RAMINIT_00:
 			case MENU_RAMINIT_RANDOM:
+				if (!FK_SettingsChangeAllowed()) // FCEUXK: synchronized during online sessions
+					break;
 				RAMInitOption = LOWORD(wParam) - MENU_RAMINIT_DEFAULT;
 				UpdateCheckedMenuItems();
 				break;

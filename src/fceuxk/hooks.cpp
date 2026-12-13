@@ -7,6 +7,7 @@
 #include "automovie.h"
 #include "matterbridge.h"
 #include "romcatalog.h"
+#include "selftest.h"
 
 #include "../types.h"
 #include "../movie.h"
@@ -51,6 +52,7 @@ void FK_HookPoll(void)
 	FK_MatterbridgeUpdate();
 	FK_AutoMoviePoll();
 	FK_ChatPoll();
+	FK_SelfTestPoll();
 }
 
 void FK_HookDraw(uint8_t *XBuf)
@@ -66,8 +68,14 @@ void FK_HookShutdown(void)
 
 void FK_HookLocalInput(uint8_t joy[4])
 {
-	// Keys typed into the chat prompt must not reach the game.
-	if (FK_ChatPromptActive() && !FCEUMOV_Mode(MOVIEMODE_PLAY))
+	// Keys typed into the chat prompt must not reach the game, including Enter (often Start)
+	// still held when the prompt closes: after closing, pads stay idle until all are released.
+	static bool holdUntilRelease = false;
+	if (FK_ChatPromptActive())
+		holdUntilRelease = true;
+	else if (holdUntilRelease && !(joy[0] | joy[1] | joy[2] | joy[3]))
+		holdUntilRelease = false;
+	if (holdUntilRelease)
 		memset(joy, 0, 4);
 }
 

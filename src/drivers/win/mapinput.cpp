@@ -97,6 +97,7 @@ static struct
 	{ EMUCMD_TASEDITOR_CANCEL_SEEKING,	SCAN_ESCAPE, },
 	{ EMUCMD_TASEDITOR_SWITCH_AUTORESTORING,	SCAN_SPACE | CMD_KEY_CTRL, },
 	{ EMUCMD_TASEDITOR_SWITCH_MULTITRACKING,	SCAN_W, },
+	{ EMUCMD_FK_CHAT,					SCAN_T, }, // FCEUXK: chat prompt
 };
 
 #define NUM_DEFAULT_MAPPINGS		(sizeof(DefaultCommandMapping)/sizeof(DefaultCommandMapping[0]))

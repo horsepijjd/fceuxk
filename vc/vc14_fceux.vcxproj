@@ -749,6 +749,7 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
     <ClCompile Include="..\src\utils\timeStamp.cpp" />
     <ClCompile Include="..\src\utils\unzip.cpp" />
     <ClCompile Include="..\src\utils\xstring.cpp" />
+    <ClCompile Include="..\src\fceuxk\selftest.cpp" />
     <ClCompile Include="..\src\fceuxk\hooks.cpp" />
     <ClCompile Include="..\src\fceuxk\matterbridge.cpp" />
     <ClCompile Include="..\src\fceuxk\automovie.cpp" />
@@ -1034,6 +1035,7 @@ xcopy /y /d "$(ProjectDir)\..\src\drivers\win\7z_64.dll" "$(OutDir)"</Command>
   <ItemGroup>
     <ClInclude Include="..\src\asm.h" />
     <ClInclude Include="..\src\cart.h" />
+    <ClInclude Include="..\src\fceuxk\selftest.h" />
     <ClInclude Include="..\src\fceuxk\hooks.h" />
     <ClInclude Include="..\src\fceuxk\matterbridge.h" />
     <ClInclude Include="..\src\fceuxk\automovie.h" />

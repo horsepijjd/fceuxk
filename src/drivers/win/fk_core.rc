@@ -3,7 +3,49 @@
 #include "fceuxk_resource.h"
 #include "fk_core_res.h"
 
+#ifndef IDC_STATIC
+#define IDC_STATIC (-1)
+#endif
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 // No-Intro ROM database (scripts/fceuxk-romdb.ps1). Path is relative to this file.
 IDR_FK_ROMDB RCDATA "..\\..\\fceuxk\\romdb.bin"
+
+IDD_FK_MATTERBRIDGE DIALOGEX 0, 0, 300, 150
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Matterbridge"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    AUTOCHECKBOX    "&Send and receive chat through Matterbridge", IDC_FK_MB_ENABLE, 7, 7, 286, 10
+    LTEXT           "API &URL:", IDC_STATIC, 7, 26, 60, 8
+    EDITTEXT        IDC_FK_MB_URL, 70, 24, 223, 12, ES_AUTOHSCROLL
+    LTEXT           "&Gateway:", IDC_STATIC, 7, 44, 60, 8
+    EDITTEXT        IDC_FK_MB_GATEWAY, 70, 42, 223, 12, ES_AUTOHSCROLL
+    LTEXT           "&Token (optional, not saved):", IDC_STATIC, 7, 62, 100, 8
+    EDITTEXT        IDC_FK_MB_TOKEN, 110, 60, 183, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    LTEXT           "", IDC_FK_MB_MODE, 7, 80, 286, 10
+    LTEXT           "", IDC_FK_MB_STATUS, 7, 94, 286, 28
+    DEFPUSHBUTTON   "OK", IDOK, 132, 129, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 187, 129, 50, 14
+    PUSHBUTTON      "&Apply", IDC_FK_MB_APPLY, 243, 129, 50, 14
+END
+
+IDD_FK_AUTO_MOVIES DIALOGEX 0, 0, 300, 170
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Automatic Movies and Chat"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        "Record a movie automatically", IDC_STATIC, 7, 7, 286, 56
+    AUTOCHECKBOX    "When a game is loaded for &offline play", IDC_FK_AM_OFFLINE, 15, 20, 270, 10
+    AUTOCHECKBOX    "During &native netplay games", IDC_FK_AM_NATIVE, 15, 33, 270, 10
+    AUTOCHECKBOX    "During &Kaillera games", IDC_FK_AM_KAILLERA, 15, 46, 270, 10
+    AUTOCHECKBOX    "&Record chat in movies (as subtitles)", IDC_FK_AM_CHAT, 7, 70, 286, 10
+    AUTOCHECKBOX    "&Show live chat on screen", IDC_FK_AM_SHOW_CHAT, 7, 83, 286, 10
+    LTEXT           "", IDC_FK_AM_FOLDER, 7, 98, 286, 18
+    LTEXT           "ROM &folder (Kaillera game list, netplay; empty = ROMs directory):", IDC_STATIC, 7, 118, 286, 8
+    EDITTEXT        IDC_FK_AM_ROMDIR, 7, 129, 232, 12, ES_AUTOHSCROLL
+    PUSHBUTTON      "&Browse...", IDC_FK_AM_ROMDIR_BROWSE, 243, 128, 50, 14
+    DEFPUSHBUTTON   "OK", IDOK, 187, 149, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 243, 149, 50, 14
+END

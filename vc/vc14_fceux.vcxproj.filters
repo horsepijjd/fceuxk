@@ -707,6 +707,9 @@
     <ClCompile Include="..\src\fceuxk\hooks.cpp">
       <Filter>fceuxk</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\fceuxk\selftest.cpp">
+      <Filter>fceuxk</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\utils\xstring.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -1593,6 +1596,9 @@
       <Filter>fceuxk</Filter>
     </ClInclude>
     <ClInclude Include="..\src\fceuxk\hooks.h">
+      <Filter>fceuxk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\fceuxk\selftest.h">
       <Filter>fceuxk</Filter>
     </ClInclude>
     <ClInclude Include="..\src\cart.h">

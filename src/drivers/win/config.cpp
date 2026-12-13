@@ -33,6 +33,8 @@
 #include "taseditor/taseditor_config.h"
 
 #include "../../state.h"	//adelikat: For bool backupSavestates
+#include "fk_core.h"
+
 
 extern CFGSTRUCT NetplayConfig[];
 extern CFGSTRUCT InputConfig[];
@@ -470,6 +472,8 @@ static CFGSTRUCT fceuconfig[] =
 	AC(Show_FPS),
 	AC(movieRecordMode),
 
+	ADDCFGSTRUCT(fkCoreConfig), // FCEUXK core options (fk_core.cpp)
+
 	ENDCFGSTRUCT
 };
 
@@ -485,7 +489,9 @@ void SaveConfig(const char *filename)
 	ResumeROM = romNameWhenClosingEmulator;
 	//-----------------------------------
 
+	FK_CoreWinBeforeConfigSave(); // FCEUXK: keeps online-session values out of the file
 	SaveFCEUConfig(filename,fceuconfig);
+	FK_CoreWinAfterConfigSave();
 }
 
 void LoadConfig(const char *filename)
@@ -525,6 +531,8 @@ void LoadConfig(const char *filename)
 		strcpy(romNameWhenClosingEmulator, ResumeROM);
 	else
 		romNameWhenClosingEmulator[0] = 0;
+
+	FK_CoreWinAfterConfigLoad(); // FCEUXK
 
 	//-----------------------------------
 }

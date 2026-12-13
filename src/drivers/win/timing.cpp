@@ -3,6 +3,7 @@
 #include "gui.h"
 #include "resource.h"
 #include "fceu.h"
+#include "../../fceuxk/session.h"
 
 char str[5];
 extern int newppu;
@@ -32,6 +33,9 @@ void CloseTimingDialog(HWND hwndDlg)
 		eoptions &= ~EO_NOTHROTTLE;
 	}
 
+	// FCEUXK: overclocking is synchronized during online sessions; the controls are disabled.
+	if (!FK_SettingsLocked())
+	{
 	overclock_enabled = (IsDlgButtonChecked(hwndDlg, CB_OVERCLOCKING) == BST_CHECKED);
 	skip_7bit_overclocking = (IsDlgButtonChecked(hwndDlg, CB_SKIP_7BIT) == BST_CHECKED);
 
@@ -40,6 +44,7 @@ void CloseTimingDialog(HWND hwndDlg)
 
 	GetDlgItemText(hwndDlg, IDC_VBLANK_SCANLINES, str, 4);
 	sscanf(str,"%d",&vblankscanlines);
+	}
 
 	if (postrenderscanlines < 0)
 	{
@@ -104,6 +109,14 @@ INT_PTR CALLBACK TimingConCallB(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM l
 			}
 			if(skip_7bit_overclocking)
 				CheckDlgButton(hwndDlg, CB_SKIP_7BIT, BST_CHECKED);
+
+			if(FK_SettingsLocked()) // FCEUXK: synchronized during online sessions
+			{
+				EnableWindow(GetDlgItem(hwndDlg, CB_OVERCLOCKING), false);
+				EnableWindow(GetDlgItem(hwndDlg, CB_SKIP_7BIT), false);
+				EnableWindow(GetDlgItem(hwndDlg, IDC_EXTRA_SCANLINES), false);
+				EnableWindow(GetDlgItem(hwndDlg, IDC_VBLANK_SCANLINES), false);
+			}
 
 			SendDlgItemMessage(hwndDlg,IDC_EXTRA_SCANLINES, EM_SETLIMITTEXT,3,0);
 			SendDlgItemMessage(hwndDlg,IDC_VBLANK_SCANLINES,EM_SETLIMITTEXT,3,0);
