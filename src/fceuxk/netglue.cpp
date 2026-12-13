@@ -117,6 +117,8 @@ void Notify(FK_NetEventKind kind, const std::string &text)
 // ---- self-test hooks (definitions at the end) -------------------------------------------------
 bool TestActive();
 void TestOnPoll();
+void TestOnGameStarted();
+void TestOnPresented(bool silent, int32_t soundSize, bool picture);
 void TestOnLobby(const LobbyInfo &lobby);
 uint8_t TestPad(uint32_t frame);
 void TestOnFrameRun(uint32_t frame);
@@ -225,6 +227,7 @@ void RunFrame(uint32_t frame, const uint8_t pads[kMaxPlayers], uint8_t mask, boo
 	g.silent = silent;
 	FCEUI_Emulate(&gfx, &sound, &size, silent ? 2 : g.skip);
 	g.silent = false;
+	TestOnPresented(silent, sound ? size : 0, gfx != NULL);
 	if (!silent)
 	{
 		g.presented = true;
@@ -565,6 +568,7 @@ void BeginGame()
 		for (size_t i = 0; i < lobby.connections.size(); i++)
 			TestLog("GAMECONNECTION %s %s %s\n", lobby.connections[i].label.c_str(), lobby.connections[i].transport.c_str(),
 				lobby.connections[i].security.c_str());
+		TestOnGameStarted();
 	}
 	if (info.spectator)
 		FK_ChatSystem("Netplay: spectating.");
@@ -1041,11 +1045,15 @@ struct TestState
 	uint32_t hashValue[kRing];
 	uint32_t lastLogged;
 	int exitCode;
+	bool wav;
+	uint64_t audioSamples;
+	unsigned visibleFrames, silentFrames, silentOutput;
 	std::chrono::steady_clock::time_point started;
 	TestState()
 		: requested(false), active(false), begun(false), startSent(false), done(false), savedState(false),
 		  loadedState(false), closing(false), endRequested(false), log(NULL), wantPlayers(2), wantSpectators(0), frames(600),
-		  stateLoadFrame(0), lastLogged(0), exitCode(1)
+		  stateLoadFrame(0), lastLogged(0), exitCode(1), wav(false), audioSamples(0),
+		  visibleFrames(0), silentFrames(0), silentOutput(0)
 	{
 		memset(hashFrame, 0xff, sizeof(hashFrame));
 		memset(hashValue, 0, sizeof(hashValue));
@@ -1084,6 +1092,12 @@ void TestFinish(int code)
 		return;
 	t.closing = true;
 	t.exitCode = code;
+	if (t.wav)
+	{
+		FCEUI_EndWaveRecord();
+		TestLog("AUDIO samples=%llu visible=%u silent=%u silentOutput=%u\n", (unsigned long long)t.audioSamples, t.visibleFrames,
+			t.silentFrames, t.silentOutput);
+	}
 	TestLog("EXIT %d\n", code);
 	if (t.log)
 		fclose(t.log);
@@ -1092,6 +1106,34 @@ void TestFinish(int code)
 	if (GameInfo)
 		FCEUI_CloseGame();
 	exit(code);
+}
+
+// FCEUXK_NETTEST_WAV=1 records the session's sound to netplay.wav beside the log: it must hold
+// exactly the samples of the presented frames (silent rollback frames produce none).
+void TestOnGameStarted()
+{
+	if (!t.active || Env("FCEUXK_NETTEST_WAV") != "1")
+		return;
+	const std::string path = FK_PathJoin(FK_PathDirectory(t.logPath), "netplay.wav");
+	t.wav = FCEUI_BeginWaveRecord(path.c_str());
+	TestLog("WAV %s\n", t.wav ? path.c_str() : "failed");
+}
+
+void TestOnPresented(bool silent, int32_t soundSize, bool picture)
+{
+	if (!t.active)
+		return;
+	if (silent)
+	{
+		t.silentFrames++;
+		if (soundSize || picture)
+			t.silentOutput++;
+	}
+	else
+	{
+		t.visibleFrames++;
+		t.audioSamples += (uint64_t)(soundSize > 0 ? soundSize : 0);
+	}
 }
 
 uint32_t Fnv(const uint8_t *p, size_t n, uint32_t h)

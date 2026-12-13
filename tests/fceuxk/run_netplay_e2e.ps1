@@ -92,7 +92,7 @@ function Check([bool]$ok, [string]$what) {
 }
 
 function Read-Log([string]$path) {
-	$r = @{ Frames = @{}; Chat = @(); Lines = @(); Done = $false; Rollbacks = 0; Exit = $null; StateLoads = @(); Connections = @() }
+	$r = @{ Frames = @{}; Chat = @(); Lines = @(); Done = $false; Rollbacks = 0; Exit = $null; StateLoads = @(); Connections = @(); Audio = $null }
 	if (-not (Test-Path $path)) { return $r }
 	$r.Lines = @(Get-Content $path)
 	foreach ($l in $r.Lines) {
@@ -101,6 +101,7 @@ function Read-Log([string]$path) {
 		elseif ($l -match '^DONE') { $r.Done = $true; if ($l -match 'rollbacks=(\d+)') { $r.Rollbacks = [int]$Matches[1] } }
 		elseif ($l -match '^EXIT (-?\d+)') { $r.Exit = [int]$Matches[1] }
 		elseif ($l -match '^STATELOAD (\d+)') { $r.StateLoads += [int]$Matches[1] }
+		elseif ($l -match '^AUDIO samples=(\d+) visible=(\d+) silent=(\d+) silentOutput=(\d+)') { $r.Audio = @{ Samples = [int64]$Matches[1]; Visible = [int]$Matches[2]; Silent = [int]$Matches[3]; SilentOutput = [int]$Matches[4] } }
 		elseif ($l -match '^GAMECONNECTION (.*)$') { $r.Connections += $Matches[1] }
 	}
 	return $r
@@ -130,6 +131,7 @@ foreach ($s in $scenarios) {
 			FCEUXK_NETTEST_ROM_TRANSFER = [string]$(if ($s.RomTransfer) { 1 } else { 0 })
 			FCEUXK_NETTEST_ENCRYPTION = $(if ($s.Encryption) { $s.Encryption } else { 'none' })
 			FCEUXK_NETTEST_DELAY = [string]$(if ($null -ne $s.Delay) { $s.Delay } else { -1 })
+			FCEUXK_NETTEST_WAV = [string]$(if ($s.Rollback) { 1 } else { 0 })
 			FCEUXK_NETTEST_STATE_LOAD = [string]$(if ($s.StateLoad) { $s.StateLoad } else { 0 })
 		}
 		foreach ($k in $envs.Keys) { Set-Item -Path "Env:$k" -Value $envs[$k] }
@@ -222,6 +224,13 @@ foreach ($s in $scenarios) {
 		}
 	}
 	if ($s.Rollback) {
+		for ($k = 0; $k -lt $logs.Count; $k++) {
+			$au = $logs[$k].Audio; $n = $s.Peers[$k].Nick
+			$wav = Join-Path $peerDirs[$k] 'netplay.wav'
+			$wavSamples = if (Test-Path $wav) { [int64](((Get-Item $wav).Length - 44) / 2) } else { -1 }
+			Check ($null -ne $au -and $au.Samples -gt 0 -and $wavSamples -eq $au.Samples -and $au.SilentOutput -eq 0) `
+				"$n WAV holds only presented frames' sound ($wavSamples samples, $($au.Samples) presented over $($au.Visible) frames; $($au.Silent) silent frames, $($au.SilentOutput) with output)"
+		}
 		$rb = ($logs | ForEach-Object { $_.Rollbacks } | Measure-Object -Sum).Sum
 		Check ($rb -gt 0) "rollback mode rolled back on mispredicted input ($rb rollbacks in total)"
 	}
