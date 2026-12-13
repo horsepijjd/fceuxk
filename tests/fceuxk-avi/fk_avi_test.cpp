@@ -180,6 +180,72 @@ FkAviOptions test_options()
 	return options;
 }
 
+// Opens the file with the Windows AVIFile reader (an independent parser) and
+// checks the video and audio stream lengths, the video start and the first
+// real frame's contents. Returns the AVIFile video length (0 on failure).
+long vfw_check(const std::string &test, const std::string &path, long frames, long start, long audio_length,
+               std::uint32_t frame_index = 0, std::uint32_t expected_stamp = 0, bool strict = true)
+{
+	AVIFileInit();
+	PAVIFILE file = nullptr;
+	long length = 0;
+	if (AVIFileOpenA(&file, path.c_str(), OF_READ | OF_SHARE_DENY_WRITE, nullptr) != 0)
+	{
+		fail(test, "AVIFile cannot open " + path);
+		AVIFileExit();
+		return 0;
+	}
+	PAVISTREAM video = nullptr, audio = nullptr;
+	if (AVIFileGetStream(file, &video, streamtypeVIDEO, 0) != 0)
+		fail(test, "AVIFile finds no video stream");
+	else
+	{
+		length = AVIStreamLength(video);
+		const long first = AVIStreamStart(video);
+		std::printf("    AVIFile reader: video start %ld length %ld", first, length);
+		if (strict)
+		{
+			expect(length == frames, test, "AVIFile video length " + std::to_string(length));
+			expect(first == start, test, "AVIFile video start " + std::to_string(first));
+		}
+		std::vector<std::uint8_t> picture(std::size_t(width) * height * 3 + 4096);
+		LONG bytes = 0, samples = 0;
+		if (AVIStreamRead(video, first + long(frame_index), 1, picture.data(), LONG(picture.size()), &bytes,
+		                  &samples) != 0 || bytes < 4)
+		{
+			if (strict)
+				fail(test, "AVIFile cannot read frame " + std::to_string(frame_index));
+			else
+				std::printf(" (cannot read frame %u)", frame_index);
+		}
+		else
+		{
+			std::uint32_t stamp;
+			std::memcpy(&stamp, picture.data(), sizeof(stamp));
+			expect(stamp == expected_stamp, test, "AVIFile frame " + std::to_string(frame_index) + " is not source frame " +
+			       std::to_string(expected_stamp));
+		}
+		AVIStreamRelease(video);
+	}
+	if (audio_length >= 0)
+	{
+		if (AVIFileGetStream(file, &audio, streamtypeAUDIO, 0) != 0)
+			fail(test, "AVIFile finds no audio stream");
+		else
+		{
+			const long got = AVIStreamLength(audio);
+			std::printf(", audio start %ld length %ld", AVIStreamStart(audio), got);
+			if (strict)
+				expect(got == audio_length, test, "AVIFile audio length " + std::to_string(got));
+			AVIStreamRelease(audio);
+		}
+	}
+	std::printf("\n");
+	AVIFileRelease(file);
+	AVIFileExit();
+	return length;
+}
+
 // Records `frames` frames with matching audio. Returns false when the recorder fails.
 bool record(const std::string &test, FkAviRecorder &recorder, Source &source, std::uint32_t frames,
             unsigned sample_rate, std::uint32_t first = 0)
@@ -270,6 +336,9 @@ void test_opendml()
 		}
 		expect(beyond > 0, test, "no indexed frame lies past 4 GiB");
 		std::printf("    seek check: %u frames read through the super index, %u of them past 4 GiB\n", checked, beyond);
+		// Informational: the Windows AVIFile reader only indexes the first RIFF (idx1).
+		const long seen = vfw_check(test, path, long(frames), 0, long(source.samples), frames - 1, frames - 1, false);
+		(void)seen;
 	}
 	remove_file(path);
 }
@@ -316,6 +385,7 @@ void test_split()
 			if (!r.streams.empty() && !r.streams[0].indexed.empty())
 				expect(frame_stamp(parts[i], r.streams[0].indexed[0]) == total_frames, test,
 				       parts[i] + " does not continue at the next frame");
+			vfw_check(test, parts[i], long(r.video_frames()), 0, long(audio_blocks(r)), 0, std::uint32_t(total_frames));
 			total_frames += r.video_frames();
 			total_audio += audio_blocks(r);
 		}
@@ -376,6 +446,7 @@ void test_dwstart()
 			expect(frame_stamp(path, r.streams[0].indexed[i]) == expected, test,
 			       "frame " + std::to_string(i) + " is not frame " + std::to_string(expected));
 		}
+		vfw_check(test, path, long(r.video_frames()), long(r.streams[0].start), long(audio_blocks(r)), held, 0);
 		expect(audio_blocks(r) == source.samples + 467, test, "audio samples " + std::to_string(audio_blocks(r)) +
 		       " != " + std::to_string(source.samples + 467));
 		// The audio stream starts with the silence, then the first real sample.
@@ -456,6 +527,7 @@ void test_rates()
 			{
 				expect(r.streams.size() == 1 && r.avih_streams == 1, test, "expected one stream");
 				expect(r.video_frames() == 120 && r.height == 224, test, "frame count or height mismatch");
+				vfw_check(test, path, 120, 0, -1);
 			}
 		}
 		remove_file(path);
@@ -658,6 +730,7 @@ void test_acm_codec(const FoundFormat &codec, bool use_dwstart)
 		expect(r.streams[1].samples_per_sec == rate, test, "audio sample rate mismatch");
 		expect(r.streams[0].start == (use_dwstart ? compensation : 0), test, "video dwStart mismatch");
 		expect(r.video_frames() == frames + held, test, "video frame count mismatch");
+		vfw_check(test, path, long(r.video_frames()), long(r.streams[0].start), long(r.streams[1].length), held, 0);
 		// The audio stream must cover the recorded samples plus the silence.
 		const avicheck::Stream &a = r.streams[1];
 		const double seconds = double(a.length) * a.scale / a.rate;
