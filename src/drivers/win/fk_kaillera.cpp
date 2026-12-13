@@ -217,6 +217,36 @@ static void CloseClientWindows(void)
 		EnumWindows(CloseClientWindow, 0);
 }
 
+// n02 v0.18 answers WM_CLOSE on its server window ("Connected to ...") by disconnecting and showing
+// the server list again, which needs another WM_CLOSE: a deferred exit keeps closing the client's
+// windows until kailleraSelectServerDialog returns.
+static volatile LONG closerRunning = 0;
+
+static DWORD WINAPI CloseClientThread(LPVOID)
+{
+	for (int i = 0; i < 40 && clientOpen && exitDeferred; i++)
+	{
+		CloseClientWindows();
+		Sleep(500);
+	}
+	InterlockedExchange(&closerRunning, 0);
+	return 0;
+}
+
+static void CloseClientUntilClosed(void)
+{
+	if (InterlockedCompareExchange(&closerRunning, 1, 0) != 0)
+		return;
+	HANDLE thread = CreateThread(NULL, 0, CloseClientThread, NULL, 0, NULL);
+	if (thread)
+		CloseHandle(thread);
+	else
+	{
+		InterlockedExchange(&closerRunning, 0);
+		CloseClientWindows();
+	}
+}
+
 // ---- game list ---------------------------------------------------------------------------------
 static void BuildGameList(void)
 {
@@ -478,7 +508,7 @@ static int RunGameCallback(const std::string &title, int player, int numplayers)
 	FK_ChatSystem(("Kaillera: " + reason).c_str());
 	FCEU_DispMessage("%s", 0, Utf8ToAcp(reason).c_str());
 	if (exitDeferred)
-		CloseClientWindows();
+		CloseClientUntilClosed();
 	return 0;
 }
 
@@ -753,6 +783,6 @@ bool FK_KailleraWinDeferExit(void)
 	if (inGame)
 		FK_KailleraRequestEnd("FCEUXK is closing.");
 	else
-		CloseClientWindows();
+		CloseClientUntilClosed();
 	return true;
 }
