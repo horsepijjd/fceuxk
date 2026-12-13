@@ -880,6 +880,61 @@ target_link_libraries( ${APP_NAME}
  	${SYS_LIBS}
 )
 
+# FCEUXK native netplay (src/fceuxk/net), encrypted with TLS 1.3/DTLS 1.3 through wolfSSL.
+# ON builds the bundled third_party/wolfssl submodule (git submodule update --init third_party/wolfssl).
+# OFF uses a system wolfSSL (CMake package or pkg-config "wolfssl") built with TLS 1.3, DTLS 1.3,
+# ML-KEM hybrids, certificate generation and OPENSSL_EXTRA; src/fceuxk/net/tls.cpp checks this.
+option(FCEUXK_BUNDLED_WOLFSSL "Build the bundled wolfSSL (third_party/wolfssl) for netplay encryption" ON)
+target_sources( ${APP_NAME} PRIVATE
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/api.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/directory.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/netutil.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/rollback.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/session.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/socket.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/tls.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/udp.cpp
+)
+set_source_files_properties( ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/tls.cpp PROPERTIES COMPILE_DEFINITIONS FCEUXK_HAVE_WOLFSSL )
+if (FCEUXK_BUNDLED_WOLFSSL)
+	set(FK_WOLFSSL_DIR ${CMAKE_SOURCE_DIR}/third_party/wolfssl)
+	if (NOT EXISTS ${FK_WOLFSSL_DIR}/CMakeLists.txt)
+		message( FATAL_ERROR "third_party/wolfssl is empty. Run: git submodule update --init third_party/wolfssl, or configure with -DFCEUXK_BUNDLED_WOLFSSL=OFF to use a system wolfSSL.")
+	endif()
+	# The same feature set as scripts/build-wolfssl.ps1 (TLS 1.3 and DTLS 1.3 only).
+	set(WOLFSSL_ROOT ${FK_WOLFSSL_DIR})
+	foreach(FK_OPTION
+			BUILD_OUT_OF_TREE TLS13 DTLS DTLS13 DTLS_MTU CURVE25519 MLKEM PQC_HYBRIDS AESGCM SHA384 CHACHA POLY1305
+			KEYGEN CERTGEN OPENSSLEXTRA SESSION_TICKET SNI IP_ALT_NAME SYS_CA_CERTS)
+		set(WOLFSSL_${FK_OPTION} "yes" CACHE STRING "" FORCE)
+	endforeach()
+	foreach(FK_OPTION
+			INSTALL EXAMPLES CRYPT_TESTS TLSV12 OLD_TLS SSLV3 TLSV10 AESCBC ARC4 DES3 DSA)
+		set(WOLFSSL_${FK_OPTION} "no" CACHE STRING "" FORCE)
+	endforeach()
+	set(FK_SAVED_SHARED_LIBS ${BUILD_SHARED_LIBS})
+	set(BUILD_SHARED_LIBS OFF)
+	add_subdirectory( ${FK_WOLFSSL_DIR} ${CMAKE_BINARY_DIR}/wolfssl EXCLUDE_FROM_ALL )
+	set(BUILD_SHARED_LIBS ${FK_SAVED_SHARED_LIBS})
+	set(FK_WOLFSSL_TARGET wolfssl)
+	message( STATUS "FCEUXK netplay: bundled wolfSSL from ${FK_WOLFSSL_DIR}")
+else()
+	find_package(wolfssl CONFIG QUIET)
+	if (TARGET wolfssl::wolfssl)
+		set(FK_WOLFSSL_TARGET wolfssl::wolfssl)
+	else()
+		find_package(PkgConfig REQUIRED)
+		pkg_check_modules(FK_WOLFSSL REQUIRED IMPORTED_TARGET wolfssl)
+		set(FK_WOLFSSL_TARGET PkgConfig::FK_WOLFSSL)
+	endif()
+	message( STATUS "FCEUXK netplay: system wolfSSL (${FK_WOLFSSL_TARGET})")
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries( ${APP_NAME} ${FK_WOLFSSL_TARGET} Threads::Threads )
+if (WIN32)
+	target_link_libraries( ${APP_NAME} ws2_32 crypt32 advapi32 )
+endif()
+
 if (FCEU_TEST_SERVER)
 	if (BUILD_TESTING)
 		find_package(Python3 REQUIRED COMPONENTS Interpreter)
