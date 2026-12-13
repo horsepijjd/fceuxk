@@ -56,6 +56,7 @@
 #endif
 #include "Qt/FkCore.h"
 #include "Qt/FkKaillera.h"
+#include "Qt/FkNetplay.h"
 #include "Qt/AviRecord.h"
 #include "Qt/HexEditor.h"
 #include "Qt/CheatsConf.h"
@@ -1619,6 +1620,11 @@ static std::string lockFile;
 static bool debugMutexLock = false;
 static std::atomic<int> reqEmuLock = 0;
 static thread_local int wrapperMutexLockDepth = 0;
+// FCEUXK: lock requests this thread counted in reqEmuLock. The emulator thread starts inside the
+// consoleWin_t constructor, before consoleWindow is set, so fceuOnEmulationThread() can change
+// between its first lock and unlock; counting per thread keeps reqEmuLock balanced (a leaked
+// request made the emulator thread yield forever in emuThreadPreemptEntryLogic).
+static thread_local int wrapperLockRequests = 0;
 
 bool fceuOnEmulationThread()
 {
@@ -1648,13 +1654,15 @@ static void emuThreadPreemptEntryLogic()
 	else
 	{
 		++reqEmuLock;
+		++wrapperLockRequests;
 	}
 }
 
 static void emuThreadPreemptExitLogic()
 {
-	if (!fceuOnEmulationThread())
+	if (wrapperLockRequests > 0)
 	{
+		--wrapperLockRequests;
 		--reqEmuLock;
 	}
 }
@@ -1762,6 +1770,44 @@ bool fceuWrapperIsLocked(void)
 	return mutexLocks > 0;
 }
 
+int fceuWrapperReleaseLock(void)
+{
+	const int depth = wrapperMutexLockDepth;
+
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperUnLock();
+	}
+	return depth;
+}
+
+void fceuWrapperRestoreLock(int depth)
+{
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperLock();
+	}
+}
+
+// FCEUXK native netplay: one frame period driven by the netplay frame controller instead of
+// FCEUI_Emulate. False: stalled (waiting for remote input) or a silent rollback frame only.
+static bool fkNetplayFrame(void)
+{
+	uint8 *gfx = 0;
+	int32 *sound = 0;
+	int32 ssize = 0;
+
+	emuThreadPollInputs();
+
+	if ( !FkQtNetEmulate(&gfx, &sound, &ssize, 0) )
+	{
+		return false;
+	}
+	FCEUD_Update(gfx, sound, ssize);
+	emulatorCycleCount++;
+	return true;
+}
+
 int  fceuWrapperUpdate( void )
 {
 #ifdef __FCEU_QNETWORK_ENABLE__
@@ -1780,6 +1826,33 @@ int  fceuWrapperUpdate( void )
 	} while (!lock_acq);
 
 	FCEUI_SetNetPlayPause(netPlayPaused);
+
+	// FCEUXK native netplay (fceuxk/netglue.h): lobby events, the game start, chat and requests
+	// from the GUI thread, with or without a game. While its game runs, the frame controller
+	// runs the frames; a stalled period presents nothing and returns to keep the GUI responsive.
+	FkQtNetEmuPoll();
+	if ( FkQtNetInGame() )
+	{
+		const bool presented = fkNetplayFrame();
+
+		if ( presented )
+		{
+			hexEditorUpdateMemoryValues();
+		}
+		fceuWrapperUnLock();
+
+		if ( presented )
+		{
+			if ( consoleWindow )
+			{
+				consoleWindow->emulatorThread->signalFrameFinished();
+			}
+			while ( SpeedThrottle() )
+			{
+			}
+		}
+		return 0;
+	}
 
 	// FCEUXK: while a Kaillera game runs, FkKaillera.cpp drives this loop. Synchronization ticks
 	// (startup, savestate transfers) run there without a frame; frames continue below and their
@@ -1874,9 +1947,9 @@ int  fceuWrapperUpdate( void )
 		fceuWrapperUnLock();
 
 #ifdef __FCEU_TEST_SERVER_ENABLE__
-		msleep( GameInfo && testMode ? 1 : 100 );
+		msleep( GameInfo && testMode ? 1 : (FkQtNetActive() ? 10 : 100) );
 #else
-		msleep( 100 );
+		msleep( FkQtNetActive() ? 10 : 100 );   // FCEUXK: a netplay lobby without a game polls faster
 #endif
 	}
 	return 0;
