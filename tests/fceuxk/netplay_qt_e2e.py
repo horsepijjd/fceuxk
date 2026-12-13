@@ -321,7 +321,9 @@ def run(exe, out, s, frames, timeout):
         alltext = "\n".join(open(m, errors="replace").read() for m in movies)
         subs = re.findall(r"(?m)^subtitle \d+ \S+: hello from P\d", alltext)
         check(len(subs) == players, "%s movie: chat subtitles (%s)" % (n, "; ".join(subs)))
-        check(re.search(r"(?m)^savestate ", text) is not None, "%s movie starts from a savestate" % n)
+        # The game started from the host's power-on: so does the movie (MMC1 battery as saveram).
+        check(re.search(r"(?m)^savestate ", text) is None and re.search(r"(?m)^saveram ", text) is not None,
+              "%s movie starts from power-on with saveram (no savestate)" % n)
         records.append([l.rstrip() for l in re.findall(r"(?m)^\|.*$", text)])
         if s.get("stateload") and len(movies) > 1:
             seg = open(movies[1], errors="replace").read()
