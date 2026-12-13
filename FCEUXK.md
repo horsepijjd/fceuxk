@@ -47,7 +47,7 @@ The host generates a self-signed certificate for each game, and guests trust it 
 
 ### Waiting games (ZBattle II)
 
-Enter the directory address in **Waiting Games...**. A host checks **List my game** to publish the game; guests press **Refresh** and **Join**. The plain directory port is TCP 7846. **TLS directory** uses TCP 7847 and a certificate the system trusts. **Data** and **All** games are listed only on a TLS directory. The directory checks the advertised game port over the game's own protocol, so forward that port when hosting behind a router.
+Enter the directory address in **Waiting Games...**. A host checks **List my game** to publish the game; guests press **Refresh** and **Join**. The plain directory port is TCP 7846. **TLS directory** uses TCP 7847 and a certificate the system trusts. **Data** and **All** games are listed only on a TLS directory. The directory checks the advertised game port over the game's own protocol, so forward that port when hosting behind a router. A game that accepts joins while playing stays listed with its player count; other games leave the list when they start.
 
 ## Kaillera
 
@@ -55,7 +55,7 @@ Choose **Netplay > Kaillera...**. On Windows this opens `kailleraclient.dll` (Op
 
 The game list comes from your ROM folder (default: FCEUX's ROMs folder). Titles come from the built-in No-Intro database; other ROMs show the file name and CRC32. The scan is cached in `rom-list.cache`. The ROM you have open is always listed, wherever it is.
 
-At the start of a game player 1's settings and battery save go to every player, and names are exchanged for the movie. When player 1 loads a state, every player loads it at the same frame unless someone turned off **Allow savestate transfers**. Transfers use one small fixed packet size for the whole game, the method Snes9x++ uses, because Kaillera servers handle changing or large packets badly. On a real network a 20–30 KB state can take about a minute.
+At the start of a game player 1's settings and battery save go to every player, and names are exchanged for the movie. When player 1 loads a state, every player loads it at the same frame unless someone turned off **Allow savestate transfers**. Transfers use one small fixed 5-byte packet for the whole game and run as fast as the connection allows between frames, the method Snes9x++ uses, because Kaillera servers handle changing or large packets badly. A short warm-up at the start skips the values n02 and the server send before the game settles. On a local network a state transfers in under a second; with a 100 ms round trip a 25 KB state takes about a minute (about 30 seconds with the Bad connection type).
 
 Your Kaillera nickname comes from `nick=` in `n02.ini` (beside the exe or in the ROM folder), then from the netplay nickname. The movie records the server name or address from `n02.ini` (Windows) or the built-in client (Qt).
 
