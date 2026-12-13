@@ -21,5 +21,8 @@ bool FK_HookEmuCommandsAllowed(void);
 // True while native netplay re-simulates a frame after a rollback: FCEUI_Emulate then skips
 // output (picture, sound, AVI/WAV), HUD, tool windows and script callbacks.
 bool FK_HookSilentFrame(void);
+// A visible frame was emulated (FCEUI_Emulate, before FCEU_PutImage). Tests only:
+// FCEUXK_MOVIE_TRACE=<file> logs a RAM hash per frame of movie playback.
+void FK_HookFrameDone(void);
 
 #endif

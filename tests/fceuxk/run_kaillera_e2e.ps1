@@ -24,11 +24,17 @@ param(
 	[ValidateSet('x64', 'x86')]
 	[string]$Arch = 'x64',
 	[int[]]$Players = @(1, 2, 3, 4),
+	# Player counts for the FDS game (generated disk image and BIOS stub, modified disk saves).
+	[int[]]$FdsPlayers = @(2),
+	# Optional stock FCEUX (e.g. 2.8.1 win64 fceux64.exe): every movie segment is also replayed there
+	# (tests/fceuxk/movie_trace.lua logs the RAM hash) and must match the FCEUXK replay.
+	[string]$StockExe = '',
 	[string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'fceuxk-kaillera-e2e'),
 	[string]$VS2019 = 'C:\Program Files (x86)\Microsoft Visual Studio\2019\Professional'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'kaillera_common.ps1')
+. (Join-Path $PSScriptRoot 'movie_replay.ps1')
 $fails = 0
 function Check([bool]$ok, [string]$what) { if ($ok) { "PASS: $what" } else { "FAIL: $what"; $script:fails++ } }
 
@@ -65,24 +71,67 @@ function Movie-Ports([string]$text) {
 	return $seen
 }
 
-function Run-Game([int]$n) {
-	$tag = "$n player" + $(if ($n -gt 1) { 's' } else { '' }) + ': '
+# FDS fixture: the Kaillera test program as a BIOS stub at $E000 (disksys.rom, without the battery
+# read at reset), and a 2-side disk image: "*NINTENDO-HVC*" headers, 40 KB of pseudo-random files
+# per side, the rest zero. The per-frame trace CRC covers RAM and every disk side.
+function New-KailleraTestBios {
+	$bios = New-Object byte[] 8192
+	$prg = (New-KailleraTestRom 7)
+	[Array]::Copy($prg, 16 + 0x4000, $bios, 0, 0x100)                  # $C000-$C0FF -> $E000
+	for ($k = 15; $k -lt 20; $k++) { $bios[$k] = 0xEA }                 # no battery byte
+	$bios[27] = 0xE0                                                     # JMP $E019
+	$bios[0x1FFA] = 0x20; $bios[0x1FFB] = 0xE0                           # NMI   $E020
+	$bios[0x1FFC] = 0x00; $bios[0x1FFD] = 0xE0                           # RESET $E000
+	$bios[0x1FFE] = 0x5E; $bios[0x1FFF] = 0xE0                           # IRQ   $E05E (RTI)
+	return ,$bios
+}
+function New-KailleraTestDisk {
+	$disk = New-Object byte[] 131000
+	$x = [uint32]12345
+	foreach ($side in 0, 65500) {
+		$disk[$side] = 1
+		[Array]::Copy([Text.Encoding]::ASCII.GetBytes('*NINTENDO-HVC*'), 0, $disk, $side + 1, 14)
+		for ($k = 64; $k -lt 40960; $k++) { $x = [uint32](($x * [uint64]1664525 + 1013904223) % 4294967296); $disk[$side + $k] = [byte]($x -shr 24) }
+	}
+	return ,$disk
+}
+# A disk save (sav\<name>.fds): the image with one 2 KB "file" rewritten (different per player).
+function New-KailleraDiskSave([byte[]]$disk, [int]$player) {
+	$save = [byte[]]$disk.Clone()
+	$x = [uint32](($player * 40503) % 4294967296)
+	for ($k = 30000; $k -lt 32048; $k++) { $x = [uint32](($x * [uint64]1664525 + 1013904223) % 4294967296); $save[$k] = [byte]($x -shr 24) }
+	return ,$save
+}
+
+function Run-Game([int]$n, [switch]$Fds) {
+	$tag = "$n player" + $(if ($n -gt 1) { 's' } else { '' }) + $(if ($Fds) { ', FDS' } else { '' }) + ': '
+	$gameName = if ($Fds) { 'Kaillera Disk' } else { 'Kaillera Test' }
+	$romFile = if ($Fds) { 'Kaillera Disk.fds' } else { 'Kaillera Test.nes' }
+	$romBytes = if ($Fds) { New-KailleraTestDisk } else { New-KailleraTestRom 7 }
+	$saveFile = if ($Fds) { 'sav\Kaillera Disk.fds' } else { 'sav\Kaillera Test.sav' }
+	$bios = if ($Fds) { New-KailleraTestBios } else { $null }
+	$fdsTag = if ($Fds) { 'f' } else { '' }
 	$session = "fk$n" + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 	$clients = @()
 	for ($i = 1; $i -le $n; $i++) {
-		$dir = Join-Path $OutDir "n$n\p$i"
+		$dir = Join-Path $OutDir "n$n$fdsTag\p$i"
 		$testExe = New-KailleraTestDir $Exe $dir
 		Copy-Item $fixtureDll (Join-Path $dir 'kailleraclient.dll') -Force
-		$rom = Join-Path $dir 'roms\Kaillera Test.nes'
-		[IO.File]::WriteAllBytes($rom, (New-KailleraTestRom 7))
-		$sav = New-Object byte[] 8192
-		# Pseudo-random (incompressible): the slowest 8 KB battery save to transfer.
-		$x = [uint32]($i * 2654435761 % 4294967296)
-		for ($k = 0; $k -lt $sav.Length; $k++) { $x = [uint32](($x * [uint64]1664525 + 1013904223) % 4294967296); $sav[$k] = [byte]($x -shr 24) }
-		[IO.File]::WriteAllBytes((Join-Path $dir 'sav\Kaillera Test.sav'), $sav)
+		$rom = Join-Path $dir "roms\$romFile"
+		[IO.File]::WriteAllBytes($rom, $romBytes)
+		if ($Fds) {
+			[IO.File]::WriteAllBytes((Join-Path $dir 'disksys.rom'), $bios)
+			$sav = New-KailleraDiskSave $romBytes $i
+		} else {
+			$sav = New-Object byte[] 8192
+			# Pseudo-random (incompressible): the slowest 8 KB battery save to transfer.
+			$x = [uint32]($i * 2654435761 % 4294967296)
+			for ($k = 0; $k -lt $sav.Length; $k++) { $x = [uint32](($x * [uint64]1664525 + 1013904223) % 4294967296); $sav[$k] = [byte]($x -shr 24) }
+		}
+		[IO.File]::WriteAllBytes((Join-Path $dir $saveFile), $sav)
 		Set-Content -Encoding ASCII -Path (Join-Path $dir 'n02.ini') -Value @('[kaillera]', "ip=$serverIp", "nick=Name$i")
 		$env:FKFIX_SESSION = $session; $env:FKFIX_PLAYER = "$i"; $env:FKFIX_PLAYERS = "$n"; $env:FKFIX_DELAY = '3'
-		$env:FKFIX_GAME = 'Kaillera Test'; $env:FKFIX_LOG = Join-Path $dir 'fixture.log'
+		$env:FKFIX_GAME = $gameName; $env:FKFIX_LOG = Join-Path $dir 'fixture.log'
 		$env:FCEUXK_KAILLERA_TIMING = Join-Path $dir 'timing.txt'
 		$env:FCEUXK_KAILLERA_TRACE = Join-Path $dir 'trace.txt'; $env:FCEUXK_KAILLERA_TEST_INPUT = "$($i * 7919 + $n)"
 		try { $p = Start-Fceuxk $testExe $rom $dir }
@@ -174,8 +223,47 @@ function Run-Game([int]$n) {
 		$expect = $true
 		for ($k = 0; $k -lt $n; $k++) { if ($ports[$k] -eq 0) { $expect = $false } }
 		Check $expect ($who + 'input of every player in the movie (' + ($ports[0..($n - 1)] -join '/') + ' frames with buttons)')
-		if ($c.Player -gt 1) {
-			$now = [IO.File]::ReadAllBytes((Join-Path $c.Dir 'sav\Kaillera Test.sav'))
+		# Each movie segment replayed offline in a fresh instance (another .sav than any player's):
+		# the RAM+battery CRC of every frame equals the live game's. The first segment starts from
+		# the synchronized power-on (player 1's battery as saveram, no savestate), the one after the
+		# state transfer from that state.
+		$live = Read-Trace $c.Trace
+		$resumeAt = $live.Marks | Where-Object { $_[0] -eq 'P' -and $_[1] -gt 0 } | Select-Object -First 1
+		$segments = @(Get-ChildItem (Join-Path $c.Dir 'movies') -Filter '*kaillera*.fm2' | Sort-Object CreationTime, Name)
+		$otherSav = New-Object byte[] 8192
+		for ($k = 0; $k -lt $otherSav.Length; $k++) { $otherSav[$k] = [byte](0xA5 -bxor ($k -band 0xFF)) }
+		$replayFiles = @{}
+		if ($Fds) { $otherSav = $null; $replayFiles = @{ 'disksys.rom' = $bios; $saveFile = (New-KailleraDiskSave $romBytes 9) } }
+		for ($s = 0; $s -lt [math]::Min(2, $segments.Count); $s++) {
+			$what = $who + "movie segment $($s + 1) "
+			$header = Get-MovieHeader $segments[$s].FullName
+			if ($s -eq 0 -and $Fds) {
+				# Only a savestate carries FDS disk contents in an fm2 (taken at the power-on).
+				Check ($header.Savestate -and -not $header.Saveram) ($what + 'starts from a savestate at the power-on (FDS)')
+			} elseif ($s -eq 0) {
+				Check (-not $header.Savestate -and $header.Saveram) ($what + 'starts from power-on with saveram (no savestate)')
+			} else {
+				Check ($header.Savestate -and -not $header.Saveram) ($what + 'starts from the transferred savestate')
+			}
+			$offset = if ($s -eq 0) { 0 } elseif ($resumeAt) { $resumeAt[1] } else { -1 }
+			$r = Invoke-MovieReplay $Exe $segments[$s].FullName $romBytes $romFile (Join-Path $OutDir "n$n$fdsTag\replay-p$($c.Player)-s$($s + 1)") $otherSav 120 $replayFiles
+			$same = 0; $diff = 0
+			for ($f = 0; $f -lt $header.Records; $f++) {
+				$v = $r.Frames[$f]
+				$ref = $live.Frames[$offset + $f]
+				if ($v -and $ref -and $v[0] -eq $ref) { $same++ } else { $diff++; if ($diff -le 3) { "$what" + "frame $f (live $($offset + $f)): replay $($v -join '/') live $ref" } }
+			}
+			"$what$($header.Records) records, replay ended: $($r.Ended) after $($r.Records), $same equal, $diff different"
+			Check ($r.Ended -and $r.Records -eq $header.Records -and $header.Records -gt 100) ($what + 'plays to its end offline')
+			Check ($offset -ge 0 -and $diff -eq 0) ($what + 'replays in sync with the live game (RAM+battery CRC per frame)')
+			if ($StockExe) {
+				$st = Invoke-MovieReplay $StockExe $segments[$s].FullName $romBytes $romFile (Join-Path $OutDir "n$n$fdsTag\stock-p$($c.Player)-s$($s + 1)") $otherSav 120 $replayFiles (Join-Path $PSScriptRoot 'movie_trace.lua')
+				$ok = 0
+				for ($f = 0; $f -lt $header.Records; $f++) { if ($st.Frames[$f] -and $r.Frames[$f] -and $st.Frames[$f][1] -eq $r.Frames[$f][1]) { $ok++ } }
+				Check ($st.Ended -and $st.Records -eq $header.Records -and $ok -eq $header.Records) ($what + "plays in sync in stock FCEUX ($ok of $($header.Records) frames with the same RAM)")
+			}
+		}		if ($c.Player -gt 1) {
+			$now = [IO.File]::ReadAllBytes((Join-Path $c.Dir $saveFile))
 			Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($c.Sav)) ($who + 'own .sav untouched (player 1''s save stayed in memory)')
 		}
 		# Synchronization timing (FCEUXK_KAILLERA_TIMING): startup (hellos with player 1's battery) and the state.
@@ -194,4 +282,5 @@ function Run-Game([int]$n) {
 }
 
 foreach ($n in $Players) { Run-Game $n }
+foreach ($n in $FdsPlayers) { Run-Game $n -Fds }
 if ($fails) { "FAILED ($fails)"; exit 1 } else { 'ALL PASSED'; exit 0 }

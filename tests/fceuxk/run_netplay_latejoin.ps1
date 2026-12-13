@@ -132,7 +132,13 @@ foreach ($s in $scenarios) {
 		$text = [IO.File]::ReadAllText($movies[0].FullName)
 		$authors = if ($text -match '(?m)^comment author (.*?)\r?$') { $Matches[1] } else { '' }
 		Check ($authors -eq 'Alice, Bob, Carol') "$n movie: comment author $authors"
-		Check ($text -match '(?m)^savestate ') "$n movie starts from a savestate"
+		# Players in the game from the start record from the host's power-on (battery as saveram);
+		# the late joiner from the host's state.
+		if ($logs[$k].StartFrame -eq 0) {
+			Check (-not ($text -match '(?m)^savestate ') -and ($text -match '(?m)^saveram ')) "$n movie starts from power-on with saveram"
+		} else {
+			Check ($text -match '(?m)^savestate ') "$n movie starts from a savestate (late join)"
+		}
 		$records = @([regex]::Matches($text, '(?m)^\|.*$') | ForEach-Object { $_.Value.TrimEnd() })
 		$from = $logs[$k].StartFrame
 		$cut = [Math]::Min($records.Count, $hostRecords.Count - $from)

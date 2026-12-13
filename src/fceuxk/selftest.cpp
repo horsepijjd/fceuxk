@@ -34,6 +34,7 @@ extern uint8 joy[4];
 extern uint8 *RAM;
 extern bool movieSubtitles;
 extern int pal_emulation;
+extern int RAMInitOption, RAMInitSeed;
 extern int frame_display, rerecord_display, input_display;
 
 namespace
@@ -407,6 +408,70 @@ void TestSessionMovie()
 	FK_AutoMovieSetEnabled(FK_AUTOMOVIE_KAILLERA, false);
 }
 
+// Online games that start from the synchronized power-on record a movie from that power-on:
+// FCEUX's playback (power-on with the movie's RAM init option and seed, save RAM cleared, the
+// saveram written back) must give the same machine.
+void TestPowerOnMovie()
+{
+	const int userRamInit = RAMInitOption, userSeed = RAMInitSeed;
+	if (!currCartInfo || !currCartInfo->battery || currCartInfo->SaveGame.empty() || !currCartInfo->SaveGame[0].bufptr)
+	{
+		Check(false, "power-on movie: the fixture has battery RAM");
+		return;
+	}
+	CartInfo::SaveGame_t &save = currCartInfo->SaveGame[0];
+	std::vector<uint8_t> hostSave(save.buflen);
+	for (size_t i = 0; i < hostSave.size(); i++)
+		hostSave[i] = (uint8_t)(i * 7 + 3);
+	std::vector<uint8_t> blob;
+	FK_SessionCaptureBattery(blob);   // layout of this cart; the data is replaced below
+	const size_t data = blob.size() - save.buflen;
+	memcpy(&blob[data], &hostSave[0], hostSave.size());
+
+	FK_AutoMovieSetEnabled(FK_AUTOMOVIE_KAILLERA, true);
+	Check(FK_SessionBegin(FK_SESSION_KAILLERA, 2, 2, false), "power-on movie: session begin (player 2)");
+	// Player 1's settings: random RAM init with a seed, so RAM after power-on depends on it.
+	const std::vector<uint8_t> host = Blob(0, 0, 3, 0, 0, 0, 0x2468ACE1u);
+	Check(FK_SettingsApply(&host[0], host.size()), "power-on movie: player 1's settings (random RAM init, seed)");
+	memset(save.bufptr, 0x77, save.buflen);   // this player's own save
+	Check(FK_SessionPowerCycle(), "power-on movie: synchronized power cycle");
+	Check(save.bufptr[0] == 0x77 && save.bufptr[save.buflen - 1] == 0x77, "power cycle keeps the local battery");
+	Check(FK_SessionApplyBattery(&blob[0], blob.size()) && !memcmp(save.bufptr, &hostSave[0], save.buflen), "player 1's battery applied");
+	std::vector<uint8_t> ram(RAM, RAM + 0x800);
+	Check(FK_AutoMovieStartAtPowerOn() && FK_AutoMovieIsOwned(), "power-on movie started");
+	Check(!memcmp(RAM, &ram[0], 0x800) && !memcmp(save.bufptr, &hostSave[0], save.buflen), "starting the movie did not power-cycle again");
+	const std::string path = FK_AutoMovieCurrentPath();
+	std::vector<uint32_t> crcs;
+	for (int i = 0; i < 20; i++)
+	{
+		RunFrames(1);
+		crcs.push_back(FK_Crc32(FK_Crc32(0, RAM, 0x800), save.bufptr, save.buflen));
+	}
+	FK_SessionEnd();
+	const std::string text = ReadText(path);
+	Check(!Contains(text, "\nsavestate ") && Contains(text, "\nsaveram ") && Contains(text, "\nRAMInitOption 3\n") &&
+		Contains(text, "\nRAMInitSeed 610839777\n"), "fm2 header: saveram, no savestate, player 1's RAM init and seed");
+
+	// Play it back on a machine with other RAM, another save and other settings.
+	RAMInitOption = 0;
+	RAMInitSeed = 1;
+	memset(RAM, 0x55, 0x800);
+	memset(save.bufptr, 0x11, save.buflen);
+	Check(FCEUI_LoadMovie(path.c_str(), true, 0) && FCEUMOV_Mode(MOVIEMODE_PLAY), "power-on movie loads");
+	Check(!memcmp(RAM, &ram[0], 0x800), "playback powers on with the same RAM (seeded random init)");
+	Check(!memcmp(save.bufptr, &hostSave[0], save.buflen), "playback has player 1's battery (saveram)");
+	bool same = true;
+	for (int i = 0; i < 20 && same; i++)
+	{
+		RunFrames(1);
+		same = FCEUMOV_Mode(MOVIEMODE_PLAY | MOVIEMODE_FINISHED) && crcs[i] == FK_Crc32(FK_Crc32(0, RAM, 0x800), save.bufptr, save.buflen);
+	}
+	Check(same, "playback matches the recorded frames");
+	FCEUI_StopMovie();
+	RAMInitOption = userRamInit;
+	RAMInitSeed = userSeed;
+	FK_AutoMovieSetEnabled(FK_AUTOMOVIE_KAILLERA, false);
+}
 bool LayoutSender(const char *, const char *, void *) { return true; }
 
 // Chat lines, the prompt and FCEUX's own bottom overlays must never share a pixel, and chat must stay
@@ -543,6 +608,7 @@ void RunAll()
 	TestInput();
 	TestChatMovie();
 	TestSessionMovie();
+	TestPowerOnMovie();
 	TestChatLayout();
 	Log("%s: %d checks, %d failures\n", failures ? "FAILED" : "ALL PASSED", checks, failures);
 	if (logFile)

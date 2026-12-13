@@ -1060,3 +1060,18 @@ bool FDS_ImportDisks(const uint8 *data, size_t size)
 		memcpy(diskdata[x], data + (size_t)x * 65500, 65500);
 	return true;
 }
+
+// FCEUXK: the disk sides as loaded from the ROM file, before the disk save (Kaillera sends
+// only the changes against them). False if the copy was not kept (battery loading disabled).
+bool FDS_ExportOriginalDisks(std::vector<uint8> &out)
+{
+	out.clear();
+	if (!isFDS || TotalSides < 1 || TotalSides > 8)
+		return false;
+	for (int x = 0; x < TotalSides; x++) {
+		if (!diskdatao[x])
+			return false;
+		out.insert(out.end(), diskdatao[x], diskdatao[x] + 65500);
+	}
+	return true;
+}

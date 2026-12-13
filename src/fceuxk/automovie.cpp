@@ -12,6 +12,7 @@
 #include "../fceu.h"
 #include "../driver.h"
 #include "../git.h"
+#include "../cart.h"
 #include "../file.h"
 #include "../movie.h"
 #include "../utils/xstring.h"
@@ -100,7 +101,9 @@ std::string FK_AutoMovieCurrentPath(void)
 	return FK_AutoMovieIsOwned() ? ownedPath : std::string();
 }
 
-bool FK_AutoMovieStart(void)
+namespace
+{
+bool StartMovie(bool atPowerOn)
 {
 	pendingOffline = false;
 	const FK_AutoMovieKind kind = CurrentKind();
@@ -111,11 +114,21 @@ bool FK_AutoMovieStart(void)
 	if (!FCEUMOV_Mode(MOVIEMODE_INACTIVE))
 		return false;   // the user's own movie (or TAS Editor) wins
 
+	// From the synchronized power-on: FCEUX's playback powers on with the movie's RAM init
+	// option and seed, clears the save RAM and writes the movie's saveram back, which is what
+	// FK_SessionPowerCycle did on every peer. FDS disk contents only fit in a savestate.
+	EMOVIE_FLAG flags = MOVIE_FLAG_NONE;
+	if (atPowerOn && GameInfo->type != GIT_FDS)
+	{
+		const bool battery = currCartInfo && currCartInfo->battery && !currCartInfo->SaveGame.empty();
+		flags = (EMOVIE_FLAG)((battery ? MOVIE_FLAG_FROM_SAVERAM : MOVIE_FLAG_FROM_POWERON) | MOVIE_FLAG_FK_ALREADY_POWERED);
+	}
+
 	const std::string path = MakePath(kind);
 	std::string author = !authorsOverride.empty() ? authorsOverride :
 		FK_SessionActive() ? FK_SessionAuthors() : FK_GetNetplayNickname();
 	FK_SessionInternalUi(true);   // the session blocks FCEUI_RECORDMOVIE for the user only
-	FCEUI_SaveMovie(path.c_str(), MOVIE_FLAG_NONE, mbstowcs(author));
+	FCEUI_SaveMovie(path.c_str(), flags, mbstowcs(author));
 	FK_SessionInternalUi(false);
 	if (!FCEUMOV_Mode(MOVIEMODE_RECORD) || curMovieFilename != path)
 		return false;
@@ -129,6 +142,17 @@ bool FK_AutoMovieStart(void)
 		FCEUMOV_RedumpRecordingMovie();   // the header was written by FCEUI_SaveMovie already
 	}
 	return true;
+}
+}
+
+bool FK_AutoMovieStart(void)
+{
+	return StartMovie(false);
+}
+
+bool FK_AutoMovieStartAtPowerOn(void)
+{
+	return StartMovie(FK_SessionActive());
 }
 
 void FK_AutoMovieStop(void)

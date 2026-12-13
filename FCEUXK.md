@@ -62,7 +62,20 @@ Choose **Netplay > Kaillera...**. On Windows this opens `kailleraclient.dll` (Op
 
 The game list comes from your ROM folder (default: FCEUX's ROMs folder). Titles come from the built-in No-Intro database; other ROMs show the file name and CRC32. The scan is cached in `rom-list.cache`. The ROM you have open is always listed, wherever it is.
 
-At the start of a game player 1's settings and battery save go to every player, and names are exchanged for the movie. When player 1 loads a state, every player loads it at the same frame unless someone turned off **Allow savestate transfers**. Transfers use one small fixed 5-byte packet for the whole game and run as fast as the connection allows between frames, the method Snes9x++ uses, because Kaillera servers handle changing or large packets badly. A short warm-up at the start skips the values n02 and the server send before the game settles. On a local network a state transfers in under a second; with a 100 ms round trip a 25 KB state takes about a minute (about 30 seconds with the Bad connection type). With the same client and server FCEUXK makes as many calls per second as Snes9x++ and carries 5 bytes in each instead of 4, so its transfers are about 25% faster on a lagged connection.
+At the start of a game player 1's settings and battery save go to every player, names are exchanged for the movie, and every player powers on the console. No savestate is sent at the start. For Famicom Disk System games only the parts of player 1's disks that differ from the original disk image are sent (every player has the same ROM file), so an unmodified disk costs a few bytes and a game with a saved file costs about that file's size. Measured startup sizes of player 1's data (zlib compressed) and times at the rates measured on a 50 or 100 ms round trip:
+
+| Player 1's battery data | Sent | +50 ms LAN | +100 ms LAN | +100 ms Bad |
+| --- | --- | --- | --- | --- |
+| none | 62 B | 0.2 s | 0.2 s | 0.1 s |
+| 8 KB cartridge save, typical | 1 KB | 2.2 s | 2.6 s | 1.2 s |
+| 8 KB cartridge save, incompressible | 8.1 KB | 18 s | 21 s | 9.5 s |
+| 64 KB MMC5 save, incompressible | 64 KB | 143 s | 168 s | 76 s |
+| FDS disk, unmodified (1 or 2 sides) | 93 B | 0.2 s | 0.3 s | 0.1 s |
+| FDS disk with a 2 KB saved file | 2.1 KB | 4.7 s | 5.6 s | 2.5 s |
+
+Before this change an FDS game sent every disk side: 41 KB per side for a side with 40 KB of game data (90 s per side at +50 ms), more than a savestate of the same game. A savestate holds the cartridge's battery RAM (and, for FDS, the disk changes) as well, so the startup now sends no more than a runtime savestate transfer of the same game would. The table comes from `tests/fceuxk/kaillera_sync_test.cpp` (the typical save is a model: three 768-byte slots of small values).
+
+When player 1 loads a state, every player loads it at the same frame unless someone turned off **Allow savestate transfers**. Transfers use one small fixed 5-byte packet for the whole game and run as fast as the connection allows between frames, the method Snes9x++ uses, because Kaillera servers handle changing or large packets badly. A short warm-up at the start skips the values n02 and the server send before the game settles. On a local network a state transfers in under a second; with a 100 ms round trip a 25 KB state takes about a minute (about 30 seconds with the Bad connection type). With the same client and server FCEUXK makes as many calls per second as Snes9x++ and carries 5 bytes in each instead of 4, so its transfers are about 25% faster on a lagged connection.
 
 Your Kaillera nickname comes from `nick=` in `n02.ini` (beside the exe or in the ROM folder), then from the netplay nickname. The movie records the server name or address from `n02.ini` (Windows) or the built-in client (Qt).
 
@@ -76,7 +89,15 @@ Offline, chat goes to the movie being recorded and to Matterbridge when it is en
 
 ## Automatic movies
 
-**Automatic Movies and Chat...** has separate switches for offline play, native netplay and Kaillera, plus **Record chat**, **Show live chat on screen** and **Open the chat window automatically during netplay**. Movies are ordinary `.fm2` files in the movie folder, named after the game and the time. Online movies start from a savestate and carry:
+**Automatic Movies and Chat...** has separate switches for offline play, native netplay and Kaillera, plus **Record chat**, **Show live chat on screen** and **Open the chat window automatically during netplay**. Movies are ordinary `.fm2` files in the movie folder, named after the game and the time. They start from:
+
+- Kaillera games, and native netplay games that start from power-on: the synchronized power-on. The movie has no savestate. Cartridges with battery RAM store player 1's save as the movie's `saveram`, and the header holds player 1's RAM init option and seed, so FCEUX plays the movie from the same power-on (stock FCEUX 2.8.1 plays these movies in sync).
+- FDS games: a savestate taken at the synchronized power-on, because an `.fm2` can carry disk contents only inside a savestate.
+- Native netplay games started with **Start from current state**, late joiners, segments after a synchronized state load, and offline movies: a savestate.
+
+The `.fm2` header records the region only as NTSC or PAL, and FCEUX does not apply the movie's NewPPU flag, overclocking, sprite limit or VS DIP switches on playback. Movies of Dendy games, or with those settings changed, need the same settings in the player's FCEUX (savestate-based movies have the same limit).
+
+Online movies carry:
 
 - `comment author` with every player's name,
 - `comment kaillera server <name or address>` or `comment netplay <host address>`,

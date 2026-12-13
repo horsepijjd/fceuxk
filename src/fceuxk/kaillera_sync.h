@@ -86,15 +86,23 @@
 //     same tick everywhere: it holds values sent after their senders saw real ticks). Players
 //     whose slot is zero in that tick are out of the game. A tick in which someone is ready and
 //     player 1's slot is zero ends the game ("player 1 left").
-//   STARTUP: every player sends a hello blob: "FKH1", protocol version 3, player number, flags
+//   STARTUP: every player sends a hello blob: "FKH1", protocol version 4, player number, flags
 //     (bit0 allows savestate transfers, bit1 settings present, bit2 battery present), name length,
 //     UTF-8 name (nick= from n02.ini, else the netplay nickname), the ROM's SHA-256 (zero if
 //     unknown), and for player 1 the settings blob (FK_SettingsCapture: length byte + data) and
-//     the battery (FK_SessionCaptureBattery, zlib: uint32 raw size, uint32 packed size, data).
+//     the battery (FK_SessionCaptureBatteryCompact, zlib: uint32 raw size, uint32 packed size,
+//     data). FDS games send FKB1 type 3, only the changes against the original disk image (see
+//     FK_FdsDeltaEncode below; version 3 sent every side in full). No savestate is sent.
 //     Emulation is suppressed. When every present player's hello is complete, all peers: set the
 //     player names, compare ROM hashes, agree that savestate transfers are allowed only if every
-//     player allows them, apply player 1's settings (others), power-cycle, apply player 1's
-//     battery (others, in memory only), start the automatic movie, and enter PLAYING.
+//     player allows them, apply player 1's settings (others), power-cycle like FCEUX's movie
+//     playback (FK_SessionPowerCycle), apply player 1's battery (others, in memory only), start
+//     the automatic movie from this power-on, and enter PLAYING.
+//     Startup sizes (player 1's hello, tests/fceuxk/kaillera_sync_test.cpp): 62 bytes without a
+//     battery, about 1 KB for a typical 8 KB save, 8.1 KB for an incompressible 8 KB save, 64 KB
+//     for an incompressible 64 KB MMC5 save; FDS 93 bytes unmodified, about 2.1 KB with a 2 KB
+//     saved file (version 3: 41 KB per side with 40 KB of game data). At 390 bytes per second
+//     (+100 ms, LAN) that is 0.2 s, 2.6 s, 21 s, 168 s; FDS 0.3 s and 5.6 s (version 3: 106 s per side).
 //   PLAYING: each tick is a frame; pads of players 1-4 go to the FCEUX ports (Four Score for 3-4).
 //   TRANSFER: player 1 loaded a state (only if transfers are allowed): it sends a savestate blob
 //     (FK_SessionCaptureState). From the tick after its begin, emulation is suppressed; when the blob
@@ -135,7 +143,7 @@
 #define FK_KSYNC_CHUNK 5               // blob bytes per data tick
 #define FK_KSYNC_MAX_SLOTS 8           // Kaillera returns up to 8 players
 #define FK_KSYNC_BUFFER (FK_KSYNC_PAYLOAD * FK_KSYNC_MAX_SLOTS)
-#define FK_KSYNC_VERSION 3
+#define FK_KSYNC_VERSION 4
 #define FK_KSYNC_HELLO_LIMIT (2u * 1024u * 1024u)
 #define FK_KSYNC_SIZE_MAX ((1u << 22) - 1)   // largest blob a begin tick can announce
 #define FK_KSYNC_WARMUP_TIMEOUT_S 60   // seconds without a finished warm-up before giving up
@@ -352,5 +360,18 @@ void FK_KailleraReceiveChat(const char *nick, const char *text);
 void FK_KailleraPlayerDropped(const char *nick, int player);
 // Automated tests: a non-zero seed replaces the local pad with a pseudo-random pattern.
 void FK_KailleraSetTestInput(uint32_t seed);
+
+// ---- FDS disk delta (FKB1 battery type 3, see FK_SessionCaptureBatteryCompact) ---------------
+// Every peer has the same ROM (SHA-256), so it has the same original disk image; player 1 sends
+// only where its disks differ from it. Block layout: sides (1-8), CRC-32 of the original image
+// (all sides, uint32 LE), then runs until the end of the block: uint32 LE offset, uint32 LE
+// length (1 or more), that many bytes of player 1's image. Runs are ascending, separated by at
+// least FK_FDS_DELTA_GAP equal bytes, and end inside the image. No runs: the disks are unmodified.
+#define FK_FDS_SIDE_SIZE 65500
+#define FK_FDS_DELTA_GAP 9
+void FK_FdsDeltaEncode(const uint8_t *original, const uint8_t *current, uint8_t sides, std::vector<uint8_t> &out);
+// Rebuilds player 1's image (sides * FK_FDS_SIDE_SIZE bytes) on this machine's original image.
+// False (out unchanged) for a different side count or original image, or a malformed block.
+bool FK_FdsDeltaDecode(const uint8_t *original, uint8_t sides, const uint8_t *delta, size_t size, std::vector<uint8_t> &out);
 
 #endif

@@ -23,7 +23,7 @@ class SessionCore : public FK_KSyncCore
 public:
 	bool CaptureSettings(std::vector<uint8_t> &out) { return FK_SettingsCapture(out); }
 	bool ApplySettings(const uint8_t *data, size_t size) { return FK_SettingsApply(data, size); }
-	bool CaptureBattery(std::vector<uint8_t> &out) { return FK_SessionCaptureBattery(out); }
+	bool CaptureBattery(std::vector<uint8_t> &out) { return FK_SessionCaptureBatteryCompact(out); }
 	bool ApplyBattery(const uint8_t *data, size_t size) { return FK_SessionApplyBattery(data, size); }
 	bool ApplyState(const uint8_t *data, size_t size) { return FK_SessionApplyState(data, size); }
 	void PowerCycle() { FK_SessionPowerCycle(); }
@@ -45,9 +45,13 @@ public:
 	void Synchronized(bool startup)
 	{
 		LogTiming();
-		// After a savestate FK_SessionApplyState already started the new segment if it owned
-		// the movie; player 1 stopped its own movie before loading the state locally.
-		if (startup || !FK_AutoMovieIsOwned())
+		// Startup: FinishStartup power-cycled every peer and applied player 1's battery just
+		// now, so the movie starts from that power-on. After a savestate FK_SessionApplyState
+		// already started the new segment if it owned the movie; player 1 stopped its own movie
+		// before loading the state locally.
+		if (startup)
+			FK_AutoMovieStartAtPowerOn();
+		else if (!FK_AutoMovieIsOwned())
 			FK_AutoMovieStart();
 	}
 };
