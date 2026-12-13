@@ -793,6 +793,7 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkCore.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkDialogs.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkKailleraDialog.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FkKaillera.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRecord.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRiffViewer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/avi/avi-utils.cpp

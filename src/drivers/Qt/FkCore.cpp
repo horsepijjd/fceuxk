@@ -16,6 +16,7 @@
 
 #include "Qt/FkCore.h"
 #include "Qt/FkDialogs.h"
+#include "Qt/FkKaillera.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/config.h"
 #include "Qt/fceuWrapper.h"
@@ -81,6 +82,7 @@ void BeforeConfigSave(Config *config)
 	config->setOption("SDL.FkMatterbridgeEnabled", (FK_MatterbridgeIsEnabledByUser() && mb.token.empty()) ? 1 : 0);
 	config->setOption("SDL.FkRomFolder", romFolderSetting);
 	config->setOption("SDL.FkNetplayNickname", FK_GetNetplayNickname());
+	FkQtKailleraSaveConfig(config);
 	if (saveLocked)
 		FK_SettingsBeginConfigSave();
 }
@@ -202,6 +204,7 @@ void FkQtAddConfigOptions(Config *config)
 	config->addOption("SDL.FkMatterbridgeGateway", "");
 	config->addOption("SDL.FkRomFolder", "");
 	config->addOption("SDL.FkNetplayNickname", "");
+	FkQtKailleraAddConfigOptions(config);
 }
 
 void FkQtAfterConfigLoad(Config *config)
@@ -226,6 +229,7 @@ void FkQtAfterConfigLoad(Config *config)
 	if (nick.empty())
 		nick = ConfigString(config, "SDL.NetworkUsername");
 	FK_SetNetplayNickname(nick.c_str());
+	FkQtKailleraLoadConfig(config);
 
 	romFolderSetting = ConfigString(config, "SDL.FkRomFolder");
 	ApplyRomFolder();
@@ -266,8 +270,11 @@ void FkQtBuildNetplayMenu(consoleWin_t *win, QMenu *menu)
 		QObject::tr("Open the Kaillera client (servers, lobby, game room, peer-to-peer)."));
 	QObject::connect(kaillera, &QAction::triggered, win, [win] { FkQtOpenKailleraDialog(win); });
 	kaillera->setEnabled(FkQtKailleraAvailable());
-	AddAction(menu, win, FKQT_DISCONNECT, QObject::tr("&Disconnect"),
-		QObject::tr("Leave the current online game."))->setEnabled(false);
+	QAction *disconnect = AddAction(menu, win, FKQT_DISCONNECT, QObject::tr("&Disconnect"),
+		QObject::tr("Leave the current online game."));
+	disconnect->setEnabled(false);
+	QObject::connect(disconnect, &QAction::triggered, win, [] { FkQtNetplayDisconnect(); });
+	QObject::connect(menu, &QMenu::aboutToShow, win, [] { FkQtNetplayUpdateActions(); });
 	menu->addSeparator();
 
 	QAction *chat = AddAction(menu, win, FKQT_SEND_CHAT, QObject::tr("Send &Chat"),
@@ -279,6 +286,22 @@ void FkQtBuildNetplayMenu(consoleWin_t *win, QMenu *menu)
 	QAction *movies = AddAction(menu, win, FKQT_AUTO_MOVIES, QObject::tr("&Automatic Movies and Chat..."),
 		QObject::tr("Automatic movie recording, chat recording and display, ROM folder."));
 	QObject::connect(movies, &QAction::triggered, win, [win] { FkQtOpenAutoMoviesDialog(win); });
+
+	FkQtKailleraInit(win);
+}
+
+void FkQtNetplayDisconnect(void)
+{
+	if (FkQtKailleraRequestEnd("You left the Kaillera game."))
+		return;
+	// Native netplay (src/fceuxk/net): end its session here when no Kaillera game runs.
+}
+
+void FkQtNetplayUpdateActions(void)
+{
+	// Native netplay: also enable Disconnect while its session runs.
+	if (netplayActions[FKQT_DISCONNECT])
+		netplayActions[FKQT_DISCONNECT]->setEnabled(FkQtKailleraGameOpen());
 }
 
 void FkQtOnHardcoreChanged(bool active)
