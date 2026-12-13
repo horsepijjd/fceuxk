@@ -1,0 +1,33 @@
+# FCEUXK portable core (`src/fceuxk`)
+
+Shared by the Win32 and Qt ports. Headers document every function; this is the map.
+
+| Header | Purpose |
+| --- | --- |
+| `version.h` | `FCEUXK_TITLE`, `FCEUXK_KAILLERA_APP_NAME` |
+| `sha256.h` | `FK_Sha256*`, `FK_Crc32`, hex helpers |
+| `romdb.h` | No-Intro lookup compiled into the exe: `FK_RomDbLookup(sha256)`, `FK_RomDbLookupCrc(crc, size)` (FDS entries without SHA-256), `FK_RomDbVersion`, `FK_RomDbRevision`. Data: `romdb.bin` from `scripts/fceuxk-romdb.ps1`; Win32 embeds it as RCDATA (`drivers/win/fk_core.rc`), CMake generates a byte array (`romdb_embed.cmake`). Both provide `FK_RomDbBlob`. |
+| `romcatalog.h` | ROM folder scan with `rom-list.cache`, `FK_RomCatalogList/Find`, `FK_RomHashImage`, `FK_RomTitle`, `FK_RomReadFile` (plain or single-ROM zip), `FK_RomGetLoaded` (identity and bytes of the running game, for ROM transfer), `FK_RomCatalogAddLoaded` |
+| `session.h` | Online session: `FK_SessionBegin/End`, player names, server label, nicknames (`FK_KailleraNickname` reads `n02.ini`), input exchanger, UI filter, save prevention, settings blob (`FK_SettingsCapture/Apply/Restore`), state and battery transfer |
+| `chat.h` | Chat log, on-screen display, `>_` prompt API for drivers, transport sender/receiver, movie subtitles |
+| `automovie.h` | Automatic movies: `FK_AutoMovieStart/Stop/NewSegment`, per-kind toggles |
+| `matterbridge.h` | Matterbridge API client (offline, native netplay host) |
+| `fsutil.h` | UTF-8 file helpers |
+| `hooks.h` | Calls from the FCEUX core (not for drivers) |
+| `selftest.h` | In-emulator self-test (`tests/fceuxk/run_selftest.ps1`) |
+
+## Transport checklist (Kaillera, native netplay)
+
+1. Load the game (receive the ROM first if needed), then `FK_SessionBegin(kind, localPlayer, players, host)`.
+2. Exchange names (`FK_SessionSetPlayerName`) and set `FK_SessionSetServerLabel` (Kaillera server name,
+   or n02.ini `ip=`; native: host address).
+3. Player 1 sends `FK_SettingsCapture`, `FK_SessionCaptureBattery`, `FK_SessionCaptureState`; others call
+   `FK_SettingsApply`, `FK_SessionApplyBattery`, `FK_SessionApplyState` (all validate their input).
+4. `FK_SessionSetInputExchanger` (called once per frame with the local player-1 pad), `FK_ChatSetSender`,
+   incoming chat to `FK_ChatReceive`, optional `FK_SessionSetUiFilter`, `FK_SessionSetEndedCallback`.
+5. `FK_AutoMovieStart()` once synchronized. `FK_SessionApplyState` closes and restarts the automatic movie itself.
+6. `FK_SessionEnd()` when the game stops. Closing the game or exiting ends the session automatically and
+   calls the ended callback.
+
+Drivers persist the options (Win32: `drivers/win/fk_core.cpp`, keys `fk*` in fceux.cfg) and must wrap config
+saving with `FK_SettingsBeginConfigSave/EndConfigSave` and the saved input (`FK_SessionGetSavedInput`).

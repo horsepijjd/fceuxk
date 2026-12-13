@@ -288,6 +288,10 @@ bool FK_RomReadFile(const std::string &path, std::vector<uint8_t> &bytes)
 
 void FK_RomCatalogSetFolder(const std::string &folder)
 {
+	// Build the lazily initialized tables here, on the thread that configures the catalog, so a
+	// background scan never races their first use (XP toolsets may lack thread-safe statics).
+	FK_RomDbRevision();
+	FK_Crc32(0, "", 0);
 	std::lock_guard<std::mutex> lock(catalogMutex);
 	romFolder = folder;
 }
