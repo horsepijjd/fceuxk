@@ -968,6 +968,7 @@ target_sources( ${APP_NAME} PRIVATE
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/socket.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/tls.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/udp.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/netglue.cpp
 )
 set_source_files_properties( ${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/net/tls.cpp PROPERTIES COMPILE_DEFINITIONS FCEUXK_HAVE_WOLFSSL )
 if (FCEUXK_BUNDLED_WOLFSSL)

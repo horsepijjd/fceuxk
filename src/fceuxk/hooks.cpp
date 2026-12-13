@@ -8,6 +8,7 @@
 #include "matterbridge.h"
 #include "romcatalog.h"
 #include "selftest.h"
+#include "netglue.h"
 
 #include "../types.h"
 #include "../movie.h"
@@ -62,6 +63,7 @@ void FK_HookDraw(uint8_t *XBuf)
 
 void FK_HookShutdown(void)
 {
+	FK_NetEnd("The emulator is closing.");
 	FK_SessionEndByCore();
 	FK_MatterbridgeShutdown();
 }
@@ -82,4 +84,9 @@ void FK_HookLocalInput(uint8_t joy[4])
 bool FK_HookEmuCommandsAllowed(void)
 {
 	return !FK_ChatPromptActive();
+}
+
+bool FK_HookSilentFrame(void)
+{
+	return FK_NetSilentFrame();
 }
