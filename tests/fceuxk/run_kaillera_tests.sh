@@ -13,12 +13,12 @@ PORT=${1:-27886}
 mkdir -p "$OUT"
 ${CXX:-g++} -std=c++11 -O1 -g -Wall -Wno-unused-variable -Wno-unused-but-set-variable -pthread -o "$OUT/test_kaillera_p2p" \
 	"$HERE/test_kaillera_p2p.cpp" "$SRC/native.cpp" \
-	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" "$SRC/n02/core/p2p_instruction.cpp" \
+	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" \
 	"$SRC/n02/kcore/kaillera_core.cpp" 2>"$OUT/build.log" || { cat "$OUT/build.log"; exit 2; }
 grep -E 'warning|error' "$OUT/build.log" | grep -v '/n02/' | head -20
 ${CXX:-g++} -std=c++11 -O1 -g -Wall -pthread -o "$OUT/test_kaillera_server" \
 	"$HERE/test_kaillera_server.cpp" "$SRC/native.cpp" \
-	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" "$SRC/n02/core/p2p_instruction.cpp" \
+	"$SRC/n02/common/k_socket.cpp" "$SRC/n02/core/p2p_core.cpp" \
 	"$SRC/n02/kcore/kaillera_core.cpp" 2>"$OUT/build2.log" || { cat "$OUT/build2.log"; exit 2; }
 
 run_pair() {

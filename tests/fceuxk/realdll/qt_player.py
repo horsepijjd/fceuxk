@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One Qt FCEUXK player for mixed Win32/Qt Kaillera games (run_kaillera_realdll.ps1; run under xvfb-run).
-qtplayer.py EXE DIR MODE NICK SPEED DISCONNECT_FRAME [PORT] [CHAT] [STATE_FRAME] [PLAYERS] [SAVINDEX]
-MODE: server-join, server-create or host (n02 peer-to-peer, PORT). Writes trace.txt, timing.txt, movies/ and stdout.log in DIR."""
+qtplayer.py EXE DIR MODE NICK SPEED DISCONNECT_FRAME [PORT] [CHAT] [STATE_FRAME] [PLAYERS] [SAVINDEX] [ADDR]
+MODE: server-join, server-create, host or join (n02 peer-to-peer on PORT; join connects to ADDR). Writes trace.txt, timing.txt, movies/ and stdout.log in DIR."""
 import os
 import subprocess
 import sys
@@ -16,6 +16,7 @@ chat = sys.argv[8] if len(sys.argv) > 8 else ""
 state = int(sys.argv[9]) if len(sys.argv) > 9 else -1
 players = int(sys.argv[10]) if len(sys.argv) > 10 else 2
 savi = int(sys.argv[11]) if len(sys.argv) > 11 else 9
+addr = sys.argv[12] if len(sys.argv) > 12 else "127.0.0.1"   # server, or the peer-to-peer host for mode join
 rom = sp.big_rom()
 title = "Kaillera Test [%08X]" % (zlib.crc32(rom) & 0xFFFFFFFF)
 for sub in ("cfg/sav", "roms", "movies"):
@@ -25,8 +26,8 @@ open(os.path.join(d, "cfg", "sav", "Kaillera Test.sav"), "wb").write(sp.big_sav(
 cfg = ["SDL.Sound = 0", "SDL.AutoDetectPAL = 0", "SDL.PAL = 0", "SDL.NewPPU = 0", "SDL.FkAutoMovieKaillera = 1",
        "SDL.FkAutoMovieDir = " + os.path.join(d, "movies"), "SDL.FkRecordChat = 1", "SDL.FkShowChat = 1"]
 open(os.path.join(d, "cfg", "fceux.cfg"), "w").write("\n".join(cfg) + "\n")
-spec = "mode=%s;addr=127.0.0.1;port=%d;players=%d;speed=%s;game=%s;nick=%s;disconnect=%s;quitend=2" % (
-    mode, port, players, speed, title, nick, disc)
+spec = "mode=%s;addr=%s;port=%d;players=%d;speed=%s;game=%s;nick=%s;disconnect=%s;quitend=2" % (
+    mode, addr, port, players, speed, title, nick, disc)
 if chat:
     spec += ";chat=" + chat
 if state >= 0:

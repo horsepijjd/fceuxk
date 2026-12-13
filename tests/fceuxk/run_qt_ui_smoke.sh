@@ -84,7 +84,7 @@ CLIENT=${FK_KAILLERA_CLIENT:-$OUT/test_kaillera_p2p}
 if [ ! -x "$CLIENT" ]; then
 	K=$HERE/../../src/fceuxk/kaillera
 	${CXX:-g++} -std=c++11 -O1 -pthread -o "$CLIENT" "$HERE/test_kaillera_p2p.cpp" "$K/native.cpp" \
-		"$K/n02/common/k_socket.cpp" "$K/n02/core/p2p_core.cpp" "$K/n02/core/p2p_instruction.cpp" \
+		"$K/n02/common/k_socket.cpp" "$K/n02/core/p2p_core.cpp" \
 		"$K/n02/kcore/kaillera_core.cpp" 2>/dev/null
 fi
 export FCEUX_ROM_PATH="$OUT/roms"

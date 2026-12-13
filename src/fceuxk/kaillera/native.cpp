@@ -321,7 +321,7 @@ void Step(void)
 	{
 		if (!active)
 			p2p_step();
-		if (peerLost || (!hosting && !inRoom && Clock::now() >= loginDeadline))
+		if (peerLost || (!hosting && !inRoom && !p2p_is_connected() && Clock::now() >= loginDeadline))
 		{
 			const std::string reason = peerLostReason.empty() ? std::string("Kaillera peer disconnected or unavailable.") : peerLostReason;
 			DisconnectLocked();
@@ -587,9 +587,10 @@ void p2p_hosted_game_callback(char *game)
 		return;
 	}
 	std::lock_guard<std::mutex> v(viewLock);
+	const std::string peerName = roomUsers.size() > 1 ? roomUsers[1].name : std::string("Host");
 	roomUsers.clear();
 	roomUsers.push_back(MakeUser(0, nickname.c_str(), 0, 0, 0));
-	roomUsers.push_back(MakeUser(1, "Host", -1, 0, 0));
+	roomUsers.push_back(MakeUser(1, peerName.c_str(), -1, 0, 0));
 }
 void p2p_peer_joined_callback()
 {

@@ -51,7 +51,7 @@ Enter the directory address in **Waiting Games...**. A host checks **List my gam
 
 ## Kaillera
 
-Choose **Netplay > Kaillera...**. On Windows this opens `kailleraclient.dll` (Open Kaillera n02 v0.18, shipped beside the exe). Qt builds have a built-in n02 client with Servers, Peer-to-Peer, Lobby and Game Room tabs. Both report the application name **FCEUXK 0.1** and use the same protocol, so Windows and Qt players can meet in one game.
+Choose **Netplay > Kaillera...**. On Windows this opens `kailleraclient.dll` (Open Kaillera n02 v0.18, shipped beside the exe). Qt builds have a built-in n02 client with Servers, Peer-to-Peer, Lobby and Game Room tabs. Both report the application name **FCEUXK 0.1** and use the same protocol, so Windows and Qt players can meet in one game, on a server or peer-to-peer: the Qt client speaks the peer-to-peer protocol of the n02 v0.18 DLL, either side can host. The host needs its UDP port reachable (router port forward; on Windows allow FCEUXK in the firewall prompt).
 
 The game list comes from your ROM folder (default: FCEUX's ROMs folder). Titles come from the built-in No-Intro database; other ROMs show the file name and CRC32. The scan is cached in `rom-list.cache`. The ROM you have open is always listed, wherever it is.
 

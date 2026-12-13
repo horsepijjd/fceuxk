@@ -278,7 +278,8 @@ int main(int argc, char **argv)
 	static char app[] = "FCEUXK 0.1";
 	KailleraInfos infos;
 	memset(&infos, 0, sizeof(infos));
-	infos.appName = app;
+	const char *appEnv = getenv("KDLLBENCH_APP");   // another application name (protocol probes)
+	infos.appName = appEnv && *appEnv ? (char *)appEnv : app;
 	infos.gameList = gameList;
 	infos.gameCallback = Game;
 	infos.chatReceivedCallback = Chat;

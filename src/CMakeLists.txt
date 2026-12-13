@@ -683,7 +683,6 @@ if (FCEUXK_NATIVE_KAILLERA)
 		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/directory.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/common/k_socket.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/core/p2p_core.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/core/p2p_instruction.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/fceuxk/kaillera/n02/kcore/kaillera_core.cpp
 	)
 else()

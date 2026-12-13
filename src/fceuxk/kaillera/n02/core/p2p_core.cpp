@@ -1,926 +1,757 @@
+// FCEUXK - n02 peer-to-peer games over the wire protocol of the n02 v0.18 kailleraclient.dll
+// ("n02.p2p" transport), so the Qt client and Windows players with the DLL share P2P games.
+// Copyright (C) 2026 FCEUXK contributors. GPL-2.0-or-later (see COPYING).
+// Replaces the n02 v0.5r1 peer-to-peer core, whose packets the v0.18 DLL does not understand
+// (and the other way round). Implements the p2p_core.h API that ../../native.cpp uses.
+//
+// Wire format (measured with the DLL, tests/fceuxk/realdll/udp_relay.ps1 + n02p2p_decode.ps1)
+// ---------------------------------------------------------------------------------------
+// Datagram: [count u8][serial u32 LE][ack u32 LE][count instructions, oldest first].
+//   serial: serial of the last (newest) instruction in the datagram; instructions are numbered
+//   0, 1, 2... per direction. ack: last serial received in order from the peer (0xFFFFFFFF:
+//   none). count 0xFF: acknowledgement / keep-alive only (serial = sender's newest, no body).
+//   Every datagram carries the sender's unacknowledged instructions, so a lost datagram is
+//   repaired by the next one; idle peers repeat them every 500 ms and send a keep-alive every 5 s.
+// Instruction: [length u8][type | flags << 4][length - 1 bytes].
+//   0 LOGN  flags 1 request (guest), 2 reply (host) / confirmation (guest):
+//           0x0A, application name, game (empty), nick, "n02", "0.18" (NUL-terminated strings)
+//   1 EXIT  the peer leaves
+//   2 PING  flags 0 ping, 1 echo (5 rounds when a game loads)
+//   3 CHAT  NUL-terminated text
+//   4 GAME  flags 2 the host's game name (NUL-terminated); 0 the host is choosing a game, which
+//           the guest answers with flags 4
+//   6 DATA  one value of kailleraModifyPlayValues (each side's n-th DATA is its frame n)
+//   7 READY flags 1 ready, 0 not ready
+//   8 LOAD  both players are ready: each side sends it and calls gameCallback
+//   9 START after the pings: [frame delay u8][0][0]
+//   10 DROP flags 1: the game ends
+// Host: player 1, guest: player 2; a returned tick is player 1's value then player 2's.
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <initializer_list>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "p2p_core.h"
+#include "../common/k_socket.h"
 
-#include "p2p_message.h"
-#include "../common/k_framecache.h"
-// FCEUXK: one portable code path (the Windows build of n02 used errr.h tracing).
-#define n02_TRACE() ((void)0)
-
-using P2PClock = std::chrono::steady_clock;
-
-static void pause_ms(int duration)
+namespace
 {
-    if (duration > 0)
-        std::this_thread::sleep_for(std::chrono::milliseconds(duration));
+using Clock = std::chrono::steady_clock;
+
+enum : int { T_LOGN = 0, T_EXIT = 1, T_PING = 2, T_CHAT = 3, T_GAME = 4, T_DATA = 6, T_READY = 7, T_LOAD = 8,
+	T_START = 9, T_DROP = 10 };
+const uint32_t kNone = 0xFFFFFFFFu;
+const size_t kMaxDatagram = 1200;
+const size_t kMaxPerDatagram = 32;
+const int kResendMs = 500, kKeepAliveMs = 5000, kPeerTimeoutMs = 30000, kGameWaitMs = 8000, kDataTimeoutMs = 15000;
+const int kPingRounds = 5;
+
+struct Instruction
+{
+	int type, flags;
+	std::string body;   // after the type byte
+};
+
+struct Pending
+{
+	uint32_t serial;
+	std::string bytes;  // type byte + body
+};
+
+struct Core
+{
+	k_socket *sock = nullptr;
+	bool host = false, peerKnown = false, connected = false, joined = false;
+	sockaddr_in peer{};
+	int port = 0;
+	std::string app, game, nick, peerName;
+	// reliable stream
+	uint32_t nextSerial = 0, lastIn = kNone;
+	std::deque<Pending> unacked;
+	std::deque<Instruction> inbox;
+	Clock::time_point lastSend, lastRecv;
+	bool ackDue = false;
+	// game
+	int status = 0;       // 0 none, 1 connected/idle, 2 loading, 3 playing
+	bool userReady = false, peerReady = false, peerLoaded = false, loadSent = false;
+	int peerStart = -1, delay = 0, frame = 0, dataLen = 0, ping = -1;
+	std::deque<std::string> peerData, userData;
+	std::deque<std::pair<bool, std::string> > chats;   // (local, text)
+	// count-0 datagrams of the old n02 "ssrv" side channel (directory pings)
+	std::vector<char> ssrv;
+	sockaddr_in ssrvFrom{};
+};
+Core P;
+bool initialized = false;
+
+int Ms(Clock::time_point since) { return (int)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - since).count(); }
+void Put32(std::string &s, uint32_t v) { for (int i = 0; i < 4; i++) s.push_back((char)((v >> (8 * i)) & 0xFF)); }
+uint32_t Get32(const unsigned char *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+bool SameAddr(const sockaddr_in &a, const sockaddr_in &b) { return a.sin_port == b.sin_port && a.sin_addr.s_addr == b.sin_addr.s_addr; }
+
+void SendRaw(const std::string &d)
+{
+	if (!P.sock || !P.peerKnown)
+		return;
+	P.sock->set_addr(&P.peer);
+	P.sock->send(const_cast<char *>(d.data()), (int)d.size());
+	P.lastSend = Clock::now();
+	P.ackDue = false;
 }
 
-typedef struct {
-	int crframeno;
-	bool local;
-	char msg[251];
-}p2p_chatstruct;
+void SendAck(void)
+{
+	std::string d(1, (char)0xFF);
+	Put32(d, P.nextSerial ? P.nextSerial - 1 : kNone);
+	Put32(d, P.lastIn);
+	SendRaw(d);
+}
 
-oslist<p2p_chatstruct, P2P_CHAT_BUFFER_LEN> p2p_chat_cache;
-
-struct P2PCORESTAT {
-	p2p_message * connection;
-	bool HOST;
-	int status;//0 = NC; 1 = C; 2 = GL; 3 = NS; 4 = PL
-	int throughput;
-	int frameno;
-	int crframeno;
-	int DATALEN;
-	k_framecache USERDATA;
-	k_framecache PEERDATA;
-	int PORT;
-	char IP[128];
-	char APP[128];
-	char GAME[128];
-	bool USERREADY;
-	bool PEERREADY;
-	char USERNAME[32];
-	char PEERNAME[32];
-	int ping;
-	int pingc;
-	bool CONNECTED;
-	bool USERLOADED;
-	bool PEERLOADED;
-} P2PCORE;
-
-//void __cdecl kprintf(char * arg_0, ...);
-
-bool p2p_core_initialized = false;
-
-
-void p2p_send_ssrv_packet(char * cmd, int len, char * host, int port){
-	if (p2p_core_initialized){
-		P2PCORE.connection->send_ssrv(cmd, len, host, port);
+// The unacknowledged instructions, oldest first, as many as fit.
+void SendWindow(void)
+{
+	if (P.unacked.empty())
+	{
+		SendAck();
+		return;
 	}
-}
-void p2p_send_ssrv_packet(char * cmd, int len, void * sadr){
-	if (p2p_core_initialized){
-		P2PCORE.connection->send_ssrv(cmd, len, (sockaddr_in*)sadr);
+	size_t n = 0, size = 9;
+	while (n < P.unacked.size() && n < kMaxPerDatagram && size + 1 + P.unacked[n].bytes.size() <= kMaxDatagram)
+		size += 1 + P.unacked[n++].bytes.size();
+	std::string d(1, (char)n);
+	Put32(d, P.unacked[n - 1].serial);
+	Put32(d, P.lastIn);
+	for (size_t i = 0; i < n; i++)
+	{
+		d.push_back((char)P.unacked[i].bytes.size());
+		d += P.unacked[i].bytes;
 	}
-}
-//===========================================================
-//===========================================================
-//===========================================================
-
-//comment next line to enable tracing
-//#define TRACE
-//HFILE traceou;
-//void TRACE_INIT() {
-//	#ifndef TRACE
-//	OFSTRUCT of;
-//	traceou = OpenFile("trace.txt", &of, OF_WRITE|OF_CREATE);
-//	#endif
-//}
-//void TRACE_TERM() {
-//#ifndef TRACE
-//	_lclose(traceou);
-//#endif
-//}
-//void TRACEX(char * file, int LINE) {
-//	char buf[300];
-//	wsprintf(buf, "%s -- %i \r\n", file, LINE);
-//	_lwrite(traceou, buf, strlen(buf)+1);
-//}
-//#ifndef TRACE
-//#define TRACE TRACEX(__FILE__,__LINE__);
-//#endif
-
-
-
-//===========================================================
-//===========================================================
-//===========================================================
-P2PClock::time_point p2p_initial_time;
-#define ADJUST_RATIO_T 1/30
-void p2p_InitializeTime(){
-	p2p_initial_time = P2PClock::now();
+	SendRaw(d);
 }
 
-int p2p_GetTime(){
-	return std::chrono::duration_cast<std::chrono::milliseconds>(P2PClock::now() - p2p_initial_time).count();
+void Queue(int type, int flags, const std::string &body = std::string(), bool now = true)
+{
+	Pending p;
+	p.serial = P.nextSerial++;
+	p.bytes.push_back((char)((type & 15) | (flags << 4)));
+	p.bytes += body.substr(0, 254);
+	P.unacked.push_back(p);
+	if (now)
+		SendWindow();
 }
-int p2p_PING_TIME;
 
-bool p2p_is_connected(){
-	return P2PCORE.CONNECTED && P2PCORE.status != 0 && P2PCORE.connection;
+std::string Strings(std::initializer_list<std::string> list)
+{
+	std::string s;
+	for (const std::string &x : list)
+	{
+		s += x;
+		s.push_back(0);
+	}
+	return s;
 }
-int p2p_get_frames_count(){
-	return P2PCORE.frameno;
+
+void QueueLogin(int flags)
+{
+	Queue(T_LOGN, flags, std::string(1, (char)0x0A) + Strings({ P.app, std::string(), P.nick, "n02", "0.18" }));
 }
 
-bool p2p_core_cleanup(){
-	n02_TRACE();//TRACE_TERM();
-	//kprintf(__FILE__ ":%i", __LINE__);
-	if (p2p_core_initialized){
+// Splits NUL-terminated strings (the last one may lack its NUL).
+std::vector<std::string> Split(const std::string &s, size_t from)
+{
+	std::vector<std::string> out;
+	while (from < s.size())
+	{
+		size_t end = s.find('\0', from);
+		if (end == std::string::npos)
+			end = s.size();
+		out.push_back(s.substr(from, end - from));
+		from = end + 1;
+	}
+	return out;
+}
 
-		//kprintf(__FILE__ ":%i", __LINE__);
-
-		if (P2PCORE.connection)
-			delete P2PCORE.connection;
-		P2PCORE.connection = 0;
-		
-		//kprintf(__FILE__ ":%i", __LINE__);
-		
-		while (p2p_chat_cache.length>0){
-			//delete p2p_chat_cache[0];
-			p2p_chat_cache.removei(0);
+void Parse(const unsigned char *b, int len)
+{
+	const unsigned count = b[0];
+	const uint32_t serial = Get32(b + 1), ack = Get32(b + 5);
+	if (ack != kNone)
+	{
+		while (!P.unacked.empty() && (int32_t)(P.unacked.front().serial - ack) <= 0)
+			P.unacked.pop_front();
+	}
+	if (count == 0xFF || count == 0)
+		return;
+	// Instruction serials: serial - count + 1 .. serial.
+	uint32_t s = serial - count + 1;
+	int o = 9;
+	for (unsigned i = 0; i < count; i++, s++)
+	{
+		if (o >= len)
+			return;
+		const int l = b[o];
+		if (l < 1 || o + 1 + l > len)
+			return;
+		const uint32_t expect = P.lastIn + 1;   // kNone + 1 == 0
+		if (s == expect)
+		{
+			Instruction in;
+			in.type = b[o + 1] & 15;
+			in.flags = b[o + 1] >> 4;
+			in.body.assign((const char *)b + o + 2, l - 1);
+			P.inbox.push_back(in);
+			P.lastIn = s;
+			P.ackDue = true;
 		}
-		
-
-		
-		p2p_core_initialized = false;
-		
-	} return true;
-
+		o += 1 + l;
+	}
 }
 
+// Reads every waiting datagram (non-blocking socket).
+void Receive(void)
+{
+	if (!P.sock)
+		return;
+	for (int k = 0; k < 256; k++)
+	{
+		unsigned char buf[2048];
+		int len = sizeof(buf);
+		sockaddr_in from{};
+		if (!P.sock->check_recv((char *)buf, &len, false, &from))
+			break;
+		if (len >= 2 && buf[0] == 0 && P.ssrv.empty())
+		{
+			// count 0: side channel (not part of the peer stream)
+			P.ssrv.assign((char *)buf + 1, (char *)buf + len);
+			P.ssrvFrom = from;
+			continue;
+		}
+		if (len < 9)
+			continue;
+		if (P.peerKnown && !SameAddr(from, P.peer))
+			continue;
+		if (!P.peerKnown)
+		{
+			// A host takes the first login request: serial 0, a LOGN request instruction.
+			if (!P.host || buf[0] < 1 || buf[0] == 0xFF || Get32(buf + 1) != (uint32_t)(buf[0] - 1) ||
+				len < 11 || (buf[10] & 15) != T_LOGN || (buf[10] >> 4) != 1)
+				continue;
+			P.peer = from;
+			P.peerKnown = true;
+		}
+		P.lastRecv = Clock::now();
+		Parse(buf, len);
+	}
+}
 
-bool p2p_disconnect(){
-	n02_TRACE();
-	if (P2PCORE.CONNECTED) {
-		if (P2PCORE.status > 1) {
-			p2p_core_debug("Cant quit while in game");
+void Poll(int waitMs)
+{
+	k_socket::check_sockets(waitMs / 1000, waitMs % 1000);
+	Receive();
+}
+
+void ResetPeer(void)
+{
+	P.peerKnown = P.connected = P.joined = false;
+	P.peer = sockaddr_in();
+	P.nextSerial = 0;
+	P.lastIn = kNone;
+	P.unacked.clear();
+	P.inbox.clear();
+	P.status = P.host ? 1 : 0;
+	P.userReady = P.peerReady = P.peerLoaded = P.loadSent = false;
+	P.peerName.clear();
+	P.ping = -1;
+}
+
+void StartGameIfReady(void)
+{
+	if (P.status != 1 || !P.connected || !P.userReady || !P.peerReady || P.game.empty())
+		return;
+	if (!P.loadSent)
+	{
+		Queue(T_LOAD, 0);
+		P.loadSent = true;
+	}
+	P.status = 2;
+	p2p_game_callback(&P.game[0], P.host ? 1 : 2, 2);
+}
+
+void EndedByPeer(void)
+{
+	P.status = 1;
+	P.userReady = P.peerReady = P.peerLoaded = P.loadSent = false;
+	P.peerData.clear();
+	P.userData.clear();
+	p2p_client_dropped_callback(&P.peerName[0], P.host ? 2 : 1);
+	p2p_client_dropped_callback(&P.nick[0], P.host ? 1 : 2);
+	p2p_end_game_callback();
+}
+
+void PeerLeft(void)
+{
+	const bool wasHost = P.host;
+	ResetPeer();
+	p2p_peer_left_callback();
+	if (!wasHost)
+		P.status = 0;
+}
+
+// Handles one instruction outside the data path. Returns false if the game ended.
+bool Handle(const Instruction &in)
+{
+	switch (in.type)
+	{
+	case T_LOGN:
+	{
+		const std::vector<std::string> f = Split(in.body, 1);
+		const std::string app = f.size() > 0 ? f[0] : std::string(), name = f.size() > 2 ? f[2] : std::string();
+		if (P.host && !P.connected && in.flags == 1)
+		{
+			P.peerName = name.substr(0, 31);
+			p2p_peer_info_callback(&P.peerName[0], const_cast<char *>(app.c_str()));
+			if (app != P.app)
+				p2p_core_debug("Emulator/version difference alert! Game may desync!");
+			QueueLogin(2);
+		}
+		else if (P.host && !P.connected && in.flags == 2)
+		{
+			P.connected = P.joined = true;
+			p2p_peer_joined_callback();
+			if (P.connected)
+			{
+				Queue(T_GAME, 2, Strings({ P.game }));
+				if (P.userReady)
+					Queue(T_READY, 1);
+			}
+		}
+		else if (!P.host && !P.connected && in.flags == 2)
+		{
+			P.connected = true;
+			P.status = 1;
+			P.peerName = name.substr(0, 31);
+			QueueLogin(2);
+			// The host's game follows in a GAME instruction (n02 v0.18 hosts often choose it after
+			// the guest connected); the guest is in the room from then on.
+			p2p_peer_info_callback(&P.peerName[0], const_cast<char *>(app.c_str()));
+		}
+		break;
+	}
+	case T_GAME:
+		if (!P.host && P.connected && in.flags == 2)
+		{
+			const std::vector<std::string> f = Split(in.body, 0);
+			P.game = f.empty() ? std::string() : f[0].substr(0, 127);
+			P.peerReady = false;
+			p2p_hosted_game_callback(&P.game[0]);
+			if (P.connected && !P.joined)
+			{
+				P.joined = true;
+				p2p_peer_joined_callback();
+			}
+			StartGameIfReady();
+		}
+		else if (!P.host && P.connected && in.flags == 0)
+			Queue(T_GAME, 4);
+		break;
+	case T_READY:
+		P.peerReady = in.flags == 1;
+		p2p_core_debug("%s is %s", P.peerName.c_str(), P.peerReady ? "ready" : "not ready");
+		StartGameIfReady();
+		break;
+	case T_LOAD:
+		P.peerLoaded = true;
+		StartGameIfReady();
+		break;
+	case T_PING:
+		if (in.flags == 0)
+			Queue(T_PING, 1);
+		break;
+	case T_CHAT:
+	{
+		const std::vector<std::string> f = Split(in.body, 0);
+		P.chats.push_back(std::make_pair(false, f.empty() ? std::string() : f[0].substr(0, 250)));
+		break;
+	}
+	case T_START:
+		P.peerStart = in.body.empty() ? 0 : (unsigned char)in.body[0];
+		break;
+	case T_DROP:
+		if (P.status >= 2)
+		{
+			EndedByPeer();
 			return false;
-		} else {
-			P2PCORE.connection->send_tinst(EXIT, 0);
-			P2PCORE.status = 0;
-			P2PCORE.CONNECTED = false;
-
-			return true;
 		}
-	} else {
-		P2PCORE.status = 0;
-		return true;
+		break;
+	case T_EXIT:
+	{
+		const bool inGame = P.status >= 2;
+		if (inGame)
+			EndedByPeer();
+		PeerLeft();
+		return !inGame;
+	}
+	default:
+		break;
+	}
+	return true;
+}
+
+void DeliverChats(void)
+{
+	while (!P.chats.empty())
+	{
+		std::pair<bool, std::string> c = P.chats.front();
+		P.chats.pop_front();
+		std::vector<char> text(c.second.begin(), c.second.end());
+		text.push_back(0);
+		std::string who = c.first ? P.nick : P.peerName;
+		p2p_chat_callback(&who[0], &text[0]);
 	}
 }
 
-bool p2p_core_initialize(bool host, int port, char * appname, char * gamename, char * username){
-	n02_TRACE();//TRACE_INIT();
+void Housekeeping(void)
+{
+	if (!P.peerKnown)
+		return;
+	if (!P.unacked.empty() && Ms(P.lastSend) >= kResendMs)
+		SendWindow();
+	else if (P.ackDue)
+		SendWindow();
+	else if (Ms(P.lastSend) >= kKeepAliveMs)
+		SendAck();
+	if (P.connected && Ms(P.lastRecv) >= kPeerTimeoutMs)
+	{
+		p2p_core_debug("peer timed out");
+		if (P.status >= 2)
+			EndedByPeer();
+		PeerLeft();
+	}
+}
 
-	p2p_InitializeTime();
+// Waits (pumping the link) until cond() or timeout; false on timeout or if the peer left.
+template <typename F> bool WaitFor(F cond, int timeoutMs)
+{
+	const Clock::time_point start = Clock::now();
+	while (!cond())
+	{
+		if (!P.connected || Ms(start) >= timeoutMs)
+			return false;
+		Poll(5);
+		while (!P.inbox.empty())
+		{
+			const Instruction in = P.inbox.front();
+			P.inbox.pop_front();
+			if (in.type == T_DATA)
+				P.peerData.push_back(in.body);
+			else if (!Handle(in))
+				return false;
+		}
+		Housekeeping();
+	}
+	return true;
+}
 
-	if (p2p_core_initialized) p2p_core_cleanup();
+bool LoadGame(void)
+{
+	P.peerData.clear();
+	P.userData.clear();
+	P.peerStart = -1;
+	P.frame = 0;
+	if (!P.loadSent)
+	{
+		Queue(T_LOAD, 0);
+		P.loadSent = true;
+	}
+	if (!WaitFor([] { return P.peerLoaded; }, kGameWaitMs))
+		return false;
+	// Pings: each side sends kPingRounds pings, one at a time, and echoes the peer's.
+	int total = 0;
+	for (int i = 0; i < kPingRounds; i++)
+	{
+		const Clock::time_point t = Clock::now();
+		bool echoed = false;
+		Queue(T_PING, 0);
+		const Clock::time_point start = Clock::now();
+		while (!echoed)
+		{
+			if (!P.connected || Ms(start) >= kGameWaitMs)
+				return false;
+			Poll(2);
+			while (!P.inbox.empty())
+			{
+				const Instruction in = P.inbox.front();
+				P.inbox.pop_front();
+				if (in.type == T_PING && in.flags == 1)
+					echoed = true;
+				else if (in.type == T_DATA)
+					P.peerData.push_back(in.body);
+				else if (!Handle(in))
+					return false;
+			}
+			Housekeeping();
+		}
+		total += Ms(t);
+	}
+	P.ping = total / kPingRounds;
+	p2p_ping_callback(P.ping);
+	// Frame delay: about two thirds of the round trip in frames (n02 v0.18 sent 0 on loopback
+	// and 5 at about 125 ms), at least 1 so a frame's values travel while the previous one runs.
+	const int own = (std::max)(1, (std::min)(60, P.ping * 60 * 2 / 3 / 1000));
+	std::string body(3, '\0');
+	body[0] = (char)own;
+	Queue(T_START, 0, body);
+	if (!WaitFor([] { return P.peerStart >= 0; }, kGameWaitMs))
+		return false;
+	P.delay = (std::max)(own, (std::min)(60, P.peerStart));
+	p2p_core_debug("ping %i ms, frame delay %i", P.ping, P.delay);
+	P.status = 3;
+	return true;
+}
+}
 
-	P2PCORE.HOST = host;
-	P2PCORE.PORT = port;
-	P2PCORE.CONNECTED = false;
-	snprintf(P2PCORE.APP, sizeof(P2PCORE.APP), "%s", appname);
-	snprintf(P2PCORE.USERNAME, sizeof(P2PCORE.USERNAME), "%s", username);
-	snprintf(P2PCORE.GAME, sizeof(P2PCORE.GAME), "%s", gamename);
+// ---- p2p_core.h ------------------------------------------------------------------------------
+void p2p_send_ssrv_packet(char *cmd, int len, char *host, int port)
+{
+	if (!initialized || !P.sock || len < 0 || len > 1000)
+		return;
+	sockaddr_in keep = P.sock->addr;
+	if (P.sock->set_address(host, (u_short)port))
+	{
+		std::string d(1, '\0');
+		d.append(cmd, len);
+		P.sock->send(&d[0], (int)d.size());
+	}
+	P.sock->set_addr(&keep);
+}
 
-	P2PCORE.connection = new p2p_message;
-	if (!P2PCORE.connection->initialize(P2PCORE.PORT)){
-		delete P2PCORE.connection;
-		P2PCORE.connection = nullptr;
+void p2p_send_ssrv_packet(char *cmd, int len, void *sadr)
+{
+	if (!initialized || !P.sock || len < 0 || len > 1000)
+		return;
+	sockaddr_in keep = P.sock->addr;
+	P.sock->set_addr((sockaddr_in *)sadr);
+	std::string d(1, '\0');
+	d.append(cmd, len);
+	P.sock->send(&d[0], (int)d.size());
+	P.sock->set_addr(&keep);
+}
+
+bool p2p_is_connected() { return initialized && P.connected && P.status != 0 && P.sock; }
+int p2p_get_frames_count() { return P.frame; }
+int p2p_core_get_port() { return P.port; }
+
+bool p2p_core_cleanup()
+{
+	if (initialized)
+	{
+		delete P.sock;
+		P.sock = nullptr;
+		P.chats.clear();
+		initialized = false;
+	}
+	return true;
+}
+
+bool p2p_disconnect()
+{
+	if (!initialized)
+		return true;
+	if (P.connected && P.status > 1)
+	{
+		p2p_core_debug("Cant quit while in game");
 		return false;
 	}
-	P2PCORE.PORT = P2PCORE.connection->get_port();
-
-	//TRACE
-
-	P2PCORE.status = 1;
-	P2PCORE.ping = -1;
-	P2PCORE.throughput = 3;
-	P2PCORE.USERREADY = false;
-	P2PCORE.PEERREADY = false;
-	P2PCORE.connection->dsc = 0;
-	p2p_chat_cache.clear();
-
-	p2p_core_initialized = true;
-
-	//TRACE
-	
+	if (P.peerKnown)
+	{
+		Queue(T_EXIT, 0);
+		SendWindow();
+	}
+	P.connected = false;
+	P.status = 0;
 	return true;
 }
 
-int p2p_core_get_port(){
-	return P2PCORE.PORT;
-}
-
-bool p2p_core_connect(char * ip, int port){
-	n02_TRACE();
-	snprintf(P2PCORE.IP, sizeof(P2PCORE.IP), "%s", ip);
-	if (!P2PCORE.HOST && P2PCORE.connection->set_address(ip, port)){
-		p2p_instruction contreq(LOGN, LOGN_REQ);
-		contreq.store_sstring(P2PCORE.USERNAME);
-		contreq.store_string(P2PCORE.APP);
-		P2PCORE.connection->send_instruction(&contreq);
-		return true;
-	}
-	return false;
-}
-
-
-void p2p_print_core_status(){
-	p2p_core_debug( "P2PCORE{ \r\n"
-		"\tHOST: %s \r\n"
-		"\tPORT: %i \r\n"
-		"\tIP: %s \r\n"
-		"\tAPP: %s \r\n"
-		"\tGAME: %s \r\n"
-		"\tUSERREADY: %s \r\n"
-		"\tPEERREADY: %s \r\n"
-		"\tUSERNAME: %s \r\n"
-		"\tPEERNAME: %s \r\n"
-		"\tping: %i \r\n"
-		"\tpingc: %i \r\n"
-		"\tCONNECTED: %s \r\n"
-		"\tUSERLOADED: %s \r\n"
-		"\tPEERLOADED: %s \r\n"
-		"\tstatus: %i \r\n"
-		"\tthroughput: %i \r\n"
-		"\tframeno: %i \r\n"
-		"\tDATALEN: %i \r\n"
-		"\tINCACHE: %i \r\n"
-		"\tOUTCACHE: %i \r\n"
-		"\tCOMPILE: " __DATE__ " - " __TIME__ "\r\n}"
-		, P2PCORE.HOST? "true":"false"
-		, P2PCORE.PORT
-		, P2PCORE.HOST? "irrelevent" : P2PCORE.IP
-		, P2PCORE.APP
-		, P2PCORE.GAME
-		, P2PCORE.USERREADY? "true":"false"
-		, P2PCORE.PEERREADY? "true":"false"
-		, P2PCORE.USERNAME
-		, P2PCORE.PEERNAME
-		, P2PCORE.ping
-		, P2PCORE.pingc
-		, P2PCORE.CONNECTED? "true":"false"
-		, P2PCORE.USERLOADED? "true":"false"
-		, P2PCORE.PEERLOADED? "true":"false"
-		, P2PCORE.status
-		, P2PCORE.throughput
-		, P2PCORE.frameno
-		, P2PCORE.DATALEN
-		, P2PCORE.USERDATA.pos
-		, P2PCORE.PEERDATA.pos);
-}
-
-void p2p_retransmit(){
-	n02_TRACE();
-	P2PCORE.connection->send_message(P2PCORE.throughput+2);
-}
-
-void p2p_drop_game(){
-	n02_TRACE();
-	if (P2PCORE.connection) {
-		P2PCORE.connection->send_tinst(DROP, 0);
-		P2PCORE.status = 1;
-		P2PCORE.USERREADY = false;
-		P2PCORE.PEERREADY = false;
-		p2p_retransmit();
-
-		p2p_client_dropped_callback(P2PCORE.PEERNAME, P2PCORE.HOST? 2: 1);
-		p2p_client_dropped_callback(P2PCORE.USERNAME, P2PCORE.HOST? 1: 2);
-		
-		p2p_end_game_callback();
-
-
-	}
-}
-
-void p2p_set_ready(bool bx){
-
-	if (P2PCORE.USERREADY != bx) {
-		P2PCORE.USERREADY = bx;
-		if (P2PCORE.connection && P2PCORE.CONNECTED){
-			P2PCORE.connection->send_tinst(PREADY, bx? PREADY_READY:PREADY_NREADY);
-		}
-		p2p_core_debug("You are marked as %s", bx? "ready":"not ready");
-	}
-}
-
-
-void p2p_ping(){
-	p2p_instruction kx;
-	kx.inst.type = PING;
-	kx.inst.flags = PING_PING;
-	
-	P2PCORE.connection->send_instruction(&kx);
-	p2p_PING_TIME = p2p_GetTime();
-}
-
-void p2p_send_chat(const char * xxx){
-	if (p2p_chat_cache.length == P2P_CHAT_BUFFER_LEN)
-		return;
-
-	p2p_chatstruct * ps = &p2p_chat_cache.items[p2p_chat_cache.length];
-	ps->crframeno = P2PCORE.frameno + P2PCORE.throughput + 2;
-	
-	if (p2p_chat_cache.length == 0)
-		P2PCORE.crframeno = ps->crframeno;
-
-	snprintf(ps->msg, sizeof(ps->msg), "%s", xxx);
-	ps->local = true;
-	p2p_chat_cache.length++;
-	
-	p2p_instruction kx(CHAT, 0);
-	kx.store_int(P2PCORE.crframeno);
-	kx.store_vstring(xxx);
-	P2PCORE.connection->send_instruction(&kx);
-
-}
-
-
-
-
-
-
-
-
-inline void p2p_handle_chat_instruction(p2p_instruction * ki){
-	if (p2p_chat_cache.length == P2P_CHAT_BUFFER_LEN || ki->len < 5)
-		return;
-	p2p_chatstruct * pc = &p2p_chat_cache.items[p2p_chat_cache.length];
-
-	pc->crframeno = ki->load_int();
-
-	pc->local = false;
-
-	ki->load_vstring(pc->msg);
-
-	p2p_chat_cache.length++;
-
-	if (p2p_chat_cache.length>0)
-		P2PCORE.crframeno = p2p_chat_cache.items[0].crframeno;
-}
-
-bool p2p_WaitForPeerToLoadOrDie(){
-	n02_TRACE();
-	//kprintf("WaitForPeerToLoad:" __FILE__ ":%i", __LINE__);
-	
-	sockaddr_in saddr;
-	
-	p2p_core_debug("Muffin loaded, waiting for Donut.");
-	
-	P2PCORE.USERLOADED = true;
-	P2PCORE.PEERLOADED = false;
-	
-	P2PCORE.connection->send_tinst(LOAD, LOAD_LOADED);
-	
-	//kprintf(__FILE__ ":%i", __LINE__);
-	
-	const int deadline = p2p_GetTime() + 6000;
-	while (!P2PCORE.PEERLOADED && P2PCORE.status == 1 && p2p_GetTime() < deadline){
-		if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())){
-			p2p_instruction ki;
-			//kprintf(__FILE__ ":%i", __LINE__);
-			if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
-				switch(ki.inst.type){
-				case LOAD:
-					p2p_core_debug("Donut loaded.");
-					P2PCORE.PEERLOADED = true;
-					P2PCORE.status = 2;
-					
-					P2PCORE.connection->send_tinst(LOAD, LOAD_LOADED);
-					
-					break;
-				case CHAT:
-					p2p_handle_chat_instruction(&ki);
-					break;
-				}
-			}
-		}
-	}
-	return P2PCORE.status == 2;
-}
-
-
-bool p2p_CalculatePingOrDie(){
-	n02_TRACE();
-#define p2p_PING_TIMES 4
-	sockaddr_in saddr;
-	//outp("calculating alcohol content in raspberry muffin...");
-	if (P2PCORE.HOST) 
-		pause_ms(250);
-	P2PCORE.pingc = 0;
-	if (P2PCORE.HOST) {
-		p2p_instruction kix(PING, PING_PING);
-		
-		
-		P2PCORE.connection->send_tinst(PING, PING_PING);
-		p2p_PING_TIME = p2p_GetTime();
-	}
-	const int deadline = p2p_GetTime() + 6000;
-	while (P2PCORE.pingc < p2p_PING_TIMES && p2p_GetTime() < deadline){
-		if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())) {
-			p2p_instruction ki;
-			//kprintf(__FILE__ ":%i", __LINE__);
-			if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
-				if (ki.inst.type==PING) {
-					if (ki.inst.flags==PING_PING){
-						//kprintf(__FILE__ ":%i", __LINE__);
-						if (P2PCORE.HOST && ++P2PCORE.pingc>=p2p_PING_TIMES) {
-							break;
-						}
-						P2PCORE.connection->send_instruction(&ki);
-					} else {
-						P2PCORE.ping = ki.load_int();
-						P2PCORE.pingc = 99;
-					}
-				} else if (ki.inst.type == CHAT){
-					p2p_handle_chat_instruction(&ki);
-				}
-			}
-		}
-	}
-	if (P2PCORE.pingc < p2p_PING_TIMES)
+bool p2p_core_initialize(bool host, int port, char *appname, char *gamename, char *username)
+{
+	if (initialized)
+		p2p_core_cleanup();
+	P = Core();
+	P.host = host;
+	P.app = appname ? appname : "";
+	P.game = gamename ? std::string(gamename).substr(0, 127) : std::string();
+	P.nick = username ? std::string(username).substr(0, 31) : std::string();
+	P.sock = new k_socket;
+	if (!P.sock->initialize(port))
+	{
+		delete P.sock;
+		P.sock = nullptr;
 		return false;
-	if (P2PCORE.HOST) {
-		P2PCORE.ping = (p2p_GetTime() - p2p_PING_TIME)/p2p_PING_TIMES;// * 7/5;
-		p2p_instruction kx(PING, PING_ECHO);
-		kx.store_int(P2PCORE.ping);
-		P2PCORE.connection->send_instruction(&kx);
 	}
+	P.port = P.sock->get_port();
+	P.status = 1;
+	P.lastSend = P.lastRecv = Clock::now();
+	initialized = true;
 	return true;
 }
 
-
-bool p2p_SynChronizeClocksOrDie(){
-	n02_TRACE();
-	sockaddr_in saddr;
-	
-	//p2p_core_debug("calculate no of atoms in a blueberry muffin...");
-	
-	if (P2PCORE.HOST) {
-		
-		//kprintf("cSyncServer");
-		p2p_InitializeTime();
-
-		p2p_core_debug("ping is %i", P2PCORE.ping);
-
-		pause_ms(250);
-		
-		int PAD = p2p_getSelectedDelay();
-		int ttime = (P2PCORE.ping / 2) + ((PAD==1)?4:0);//P2PCORE.ping / 2 + 4;
-		int predicted = p2p_GetTime() + ttime;
-		
-		p2p_instruction kxx_pdd(TSYNC,TSYNC_FORCE);
-		kxx_pdd.store_int(predicted);
-		P2PCORE.connection->send_instruction(&kxx_pdd);
-		
-		pause_ms(250);
-		
-		p2p_instruction kxx_psl(TSYNC, TSYNC_CHECK);
-		predicted = p2p_GetTime() + ttime;
-		kxx_psl.store_int(predicted);
-		P2PCORE.connection->send_instruction(&kxx_psl);
-		
-		int readjustments = 0;
-		
-		const auto deadline = P2PClock::now() + std::chrono::seconds(6);
-		while (readjustments < 4 && P2PClock::now() < deadline){
-			if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())) {
-				p2p_instruction ki;
-				if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
-					//kprintf(__FILE__ ":%i", __LINE__);
-					if (ki.inst.type == TSYNC){
-						if (ki.inst.flags == TSYNC_ADJUST){
-							//p2p_core_debug("TSYNC_ADJUST: %i, %i", predicted, 0);
-							int dx = ki.load_int();
-							p2p_core_debug("TSYNC_ADJUST: %i, %i", predicted, dx);
-
-							if (dx > 0 && dx < ttime * ADJUST_RATIO_T)
-								ttime += dx * ADJUST_RATIO_T;
-							
-							if (dx == 0)
-								readjustments = 4;
-							
-							if (++readjustments < 4){
-								
-								pause_ms(ttime + 10);
-								predicted = p2p_GetTime() + ttime;
-								p2p_instruction kx_rl4;
-								kx_rl4.inst.type = TSYNC;
-								kx_rl4.inst.flags = TSYNC_CHECK;
-								kx_rl4.store_int(predicted);
-								P2PCORE.connection->send_instruction(&kx_rl4);
-								//p2p_core_debug("Sending TSYNC_CHECK %i", predicted);
-							}
-						}
-					} else if (ki.inst.type == CHAT) {
-						p2p_handle_chat_instruction(&ki);
-					}
-				}
-			}
-		}
-		
-		if (readjustments < 4)
-			return false;
-		P2PCORE.throughput = 1 + (ttime * 60/1000) + ((PAD>=2)?(PAD-1):0);//P2PCORE.throughput = 1 + (ttime * 60/1000) + (p2p_add_delay_callback()? 1:0);
-		
-		p2p_instruction kxxx(TTIME, 0);
-		kxxx.store_int(P2PCORE.throughput);
-		P2PCORE.connection->send_instruction(&kxxx);
-	} else {
-		//kprintf("cSyncClient");
-		int readjustments = 0;
-		
-		const auto deadline = P2PClock::now() + std::chrono::seconds(6);
-		while (readjustments < 4 && P2PClock::now() < deadline){
-			if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())) {
-				p2p_instruction ki;
-				if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
-					//kprintf(__FILE__ ":%i", __LINE__);
-					if (ki.inst.type == TSYNC){
-						if (ki.inst.flags == TSYNC_FORCE){
-							p2p_InitializeTime();
-							unsigned int tx = ki.load_int();
-							p2p_initial_time += std::chrono::milliseconds(p2p_GetTime() - tx);
-							
-							p2p_core_debug("TSYNC_FORCE: %i, %i", tx, p2p_GetTime());
-							
-						} else if (ki.inst.flags == TSYNC_CHECK){
-							int tx = ki.load_int();
-							int dx = p2p_GetTime() - tx;
-							p2p_initial_time += std::chrono::milliseconds(dx * ADJUST_RATIO_T);
-							
-							p2p_core_debug("TSYNC_CHECK: %i, %i", tx, p2p_GetTime());
-							
-							tx += dx * ADJUST_RATIO_T;
-							
-							p2p_instruction kxx(TSYNC, TSYNC_ADJUST);
-							kxx.store_int(dx);
-							P2PCORE.connection->send_instruction(&kxx);
-						}
-					} else if (ki.inst.type == TTIME) {
-						int tx = ki.load_int();
-						if (tx < 0 || tx > 120)
-						return false;
-					P2PCORE.throughput = tx;
-						readjustments = 20;
-						break;
-					} else if (ki.inst.type == CHAT) {
-						p2p_handle_chat_instruction(&ki);
-					}
-				}
-			}
-		}
-		if (readjustments < 4)
-			return false;
-	}
-	
-	//kprintf(__FILE__ ":%i, %i", __LINE__, p2p_GetTime());
-	P2PCORE.status = 3;
-	
-	//* /
+bool p2p_core_connect(char *ip, int port)
+{
+	if (!initialized || P.host || !P.sock->set_address(ip, (u_short)port))
+		return false;
+	P.peer = P.sock->addr;
+	P.peerKnown = true;
+	P.lastRecv = Clock::now();
+	QueueLogin(1);
 	return true;
 }
 
+void p2p_print_core_status()
+{
+	p2p_core_debug("P2P{host %d, port %d, connected %d, status %d, ready %d/%d, ping %d, delay %d, frame %d, unacked %d}",
+		P.host, P.port, P.connected, P.status, P.userReady, P.peerReady, P.ping, P.delay, P.frame, (int)P.unacked.size());
+}
 
+void p2p_retransmit()
+{
+	if (initialized)
+		SendWindow();
+}
 
-void p2p_step(){
-	n02_TRACE();
-	k_socket::check_sockets(0,0);
-	for (int packet = 0; packet < 64 && P2PCORE.connection && P2PCORE.connection->has_data(); ++packet){
-		//p2p_core_debug(__FILE__ ":%i, %i", __LINE__, p2p_GetTime());
-		p2p_instruction ki;
-		sockaddr_in saddr;
-		if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)){
-			//p2p_core_debug(__FILE__ ":%i, %i", __LINE__, p2p_GetTime());
-			//ki.to_string();
-			switch(ki.inst.type){
-			case LOGN:
-				{
-					if (P2PCORE.HOST && !P2PCORE.CONNECTED){
-						if (P2PCORE.ping == -1 && ki.inst.flags == LOGN_REQ) {
-							
-							P2PCORE.connection->set_addr(&saddr);
-							ki.load_sstring(P2PCORE.PEERNAME);
-							
-							char peerapp[128]{};
-							ki.load_string(peerapp);
-							
-							p2p_core_debug("Connection Request from %s (%s).. Waiting for reconfirmation...", P2PCORE.PEERNAME, peerapp);
-							p2p_peer_info_callback(P2PCORE.PEERNAME, peerapp);
-							
-							if (strcmp(peerapp, P2PCORE.APP)!=0)
-								p2p_core_debug("Emulator/version difference alert! Game may desync!");
+void p2p_drop_game()
+{
+	if (!initialized || !P.sock)
+		return;
+	if (P.peerKnown)
+		Queue(T_DROP, 1);
+	P.status = P.connected ? 1 : 0;
+	P.userReady = P.peerReady = P.peerLoaded = P.loadSent = false;
+	P.peerData.clear();
+	P.userData.clear();
+	p2p_client_dropped_callback(&P.peerName[0], P.host ? 2 : 1);
+	p2p_client_dropped_callback(&P.nick[0], P.host ? 1 : 2);
+	p2p_end_game_callback();
+}
 
-							p2p_instruction kx;
-							kx.inst.type = LOGN;
-							kx.inst.flags = LOGN_RPOS;
-							kx.store_sstring(P2PCORE.USERNAME);
-							kx.store_string(P2PCORE.GAME);
-							P2PCORE.connection->send_instruction(&kx);
-							P2PCORE.ping = 0;
-						}
-						if (P2PCORE.ping == 0 && ki.inst.flags == LOGN_RPOS) {
-							P2PCORE.CONNECTED = true;
-							p2p_core_debug("Peer reconfirmed connection");
-							
-							p2p_instruction kx;
-							kx.inst.type = PING;
-							kx.inst.flags = PING_PING;
-							
-							P2PCORE.connection->send_instruction(&kx);
-							p2p_PING_TIME = p2p_GetTime();
-							
-							
-							
-							if (P2PCORE.USERREADY) {
-								p2p_instruction kxx;
-								kxx.inst.type = PREADY;
-								kxx.inst.flags = PREADY_READY;
-								P2PCORE.connection->send_instruction(&kxx);
-							}
+void p2p_set_ready(bool ready)
+{
+	if (!initialized || P.userReady == ready)
+		return;
+	P.userReady = ready;
+	if (P.connected)
+		Queue(T_READY, ready ? 1 : 0);
+	p2p_core_debug("You are marked as %s", ready ? "ready" : "not ready");
+	StartGameIfReady();
+}
 
-							p2p_peer_joined_callback();
+void p2p_ping() {}
 
-						}
-						
-						if (P2PCORE.ping == 0 && ki.inst.flags == LOGN_RNEG) {
-							P2PCORE.ping = -1;
-							p2p_core_debug("Peer dropped connection (probbly doensot have the game)");
-						}
-					} else {
-						if (!P2PCORE.HOST && !P2PCORE.CONNECTED){
-							if (P2PCORE.ping == -1 && ki.inst.flags == LOGN_RPOS) {
-								ki.load_sstring(P2PCORE.PEERNAME);
-								ki.load_string(P2PCORE.GAME);
-								p2p_core_debug("Peer replied: %s (%s)", P2PCORE.PEERNAME, P2PCORE.GAME);
-								
-								
-								P2PCORE.CONNECTED = true;
+void p2p_send_chat(const char *text)
+{
+	if (!initialized || !text)
+		return;
+	const std::string t = std::string(text).substr(0, 250);
+	if (P.peerKnown && P.connected)
+		Queue(T_CHAT, 0, Strings({ t }));
+	P.chats.push_back(std::make_pair(true, t));   // the sender sees its own line too
+	if (P.status < 3)
+		DeliverChats();
+}
 
-								
-								p2p_hosted_game_callback(P2PCORE.GAME);
-								if (!P2PCORE.CONNECTED)
-									return;
-								/*
-								char xxx[800];
-								OutputHex(xxx, &ki, sizeof(ki), 0, true);
-								outp(xxx);
-								//*/
-								p2p_instruction kx;
-								kx.inst.type = LOGN;
-								kx.inst.flags = LOGN_RPOS;
-								P2PCORE.connection->send_instruction(&kx);
-								P2PCORE.ping = 0;
-								
-								p2p_instruction kxx;
-								kxx.inst.type = PING;
-								kxx.inst.flags = PING_PING;
-								
-								P2PCORE.connection->send_instruction(&kxx);
-								p2p_PING_TIME = p2p_GetTime();
-								
-								
-
-								p2p_peer_joined_callback();
-								
-							}
-							if (P2PCORE.ping == -1 && ki.inst.flags == LOGN_RNEG) {
-								p2p_core_debug("Peer dropped connection (Probably different emu version)");
-								P2PCORE.ping = -1;
-							}
-						}
-					}
-				}
-				break;
-				
-			case CHAT:
-				{
-					p2p_handle_chat_instruction(&ki);
-				}
-				break;
-			case PING:
-				{
-					if (ki.inst.flags == PING_PING) {
-						ki.inst.flags = PING_ECHO;
-						ki.pos = ki.len;
-						P2PCORE.connection->send_instruction(&ki);
-					} else {
-						P2PCORE.ping = p2p_GetTime() - p2p_PING_TIME;
-						p2p_ping_callback(P2PCORE.ping);
-					}
-				}
-				break;
-			case PREADY:
-				P2PCORE.PEERREADY = (ki.inst.flags == PREADY_READY);
-				p2p_core_debug("%s is %s", P2PCORE.PEERNAME,P2PCORE.PEERREADY? "ready":"not ready");
-				if (P2PCORE.USERREADY && P2PCORE.PEERREADY) {
-					
-					p2p_instruction kx;
-					kx.inst.type = LOAD;
-					kx.inst.flags = LOAD_LOAD;
-					P2PCORE.connection->send_instruction(&kx);
-					pause_ms(P2P_GAMECB_WAIT);
-					p2p_game_callback(P2PCORE.GAME, P2PCORE.HOST? 1:2, 2);
-				}
-				break;
-			case LOAD:
-				if (!P2PCORE.CONNECTED || ki.inst.flags != LOAD_LOAD)
-					break;
-				pause_ms(P2P_GAMECB_WAIT);
-				p2p_game_callback(P2PCORE.GAME, P2PCORE.HOST? 1:2, 2);
-				break;
-			case EXIT:
-				p2p_peer_left_callback();
-				P2PCORE.status = P2PCORE.HOST?1:0;
-				P2PCORE.CONNECTED = false;
-				
-				if (P2PCORE.status) {
-					p2p_core_debug("reinitializing server...");
-					delete P2PCORE.connection;
-					P2PCORE.connection = 0;
-					
-					if (P2PCORE.connection != 0)
-						delete P2PCORE.connection;
-					P2PCORE.connection = new p2p_message;
-					
-					if (!P2PCORE.connection->initialize(P2PCORE.PORT)){
-						p2p_core_debug("Error initializing socket at specified port");
-					} else p2p_core_debug("Done");
-					
-					P2PCORE.status = 1;
-					P2PCORE.ping = -1;
-					P2PCORE.USERREADY = false;
-					P2PCORE.PEERREADY = false;
-					
-				}
-				break;
-		}
+void p2p_step()
+{
+	if (!initialized)
+		return;
+	Poll(0);
+	while (!P.inbox.empty() && P.status < 2)
+	{
+		const Instruction in = P.inbox.front();
+		P.inbox.pop_front();
+		if (in.type != T_DATA)
+			Handle(in);
 	}
+	if (initialized && !P.ssrv.empty())
+	{
+		std::vector<char> d;
+		d.swap(P.ssrv);
+		sockaddr_in from = P.ssrvFrom;
+		p2p_ssrv_packet_recv_callback(&d[0], (int)d.size(), &from);
 	}
-	if (P2PCORE.connection && P2PCORE.connection->has_ssrv()){
-		char xxx[2000];
-		sockaddr_in saddr;
-		p2p_ssrv_packet_recv_callback(xxx, P2PCORE.connection->receive_ssrv(xxx, &saddr), &saddr);
-	}
-	if (p2p_chat_cache.length > 0){
-		do {
-			p2p_chatstruct * cma = &p2p_chat_cache.items[0];
-			p2p_chat_callback(cma->local? P2PCORE.USERNAME:P2PCORE.PEERNAME, cma->msg);
-			p2p_chat_cache.removei(0);
-		} while (p2p_chat_cache.length > 0);
+	if (initialized)
+	{
+		Housekeeping();
+		DeliverChats();
 	}
 }
 
-inline bool ProcessGameStuff(){
-	n02_TRACE();
-	while (P2PCORE.connection->has_data()){
-		p2p_instruction ki;
-		if (P2PCORE.connection->receive_instructionx(&ki)){
-			if (ki.inst.type == DATA) {
-				if (ki.len != P2PCORE.DATALEN)
-					continue;
-				char data[32];
-				ki.load_bytes(data, P2PCORE.DATALEN);
-				P2PCORE.PEERDATA.put_data(data, P2PCORE.DATALEN);
-			} else if (ki.inst.type == CHAT) {
-				p2p_handle_chat_instruction(&ki);
-			} else if (ki.inst.type == DROP) {
-				p2p_core_debug("peer dropped");
-				P2PCORE.status = 1;
-				P2PCORE.USERREADY = false;
-				P2PCORE.PEERREADY = false;
-				p2p_client_dropped_callback(P2PCORE.PEERNAME, P2PCORE.HOST? 2: 1);
-				p2p_client_dropped_callback(P2PCORE.USERNAME, P2PCORE.HOST? 1: 2);
-				p2p_end_game_callback();
-				return true;
-			}
-		}
-		//data chat and drop
-	}
-	return false;
-}
-
-int p2p_modify_play_values(void *values, int size){
+int p2p_modify_play_values(void *values, int size)
+{
 	if (!p2p_is_connected() || size < 1 || size > 32)
 		return -1;
-	n02_TRACE();//TRACE
-	if (P2PCORE.status > 1) {
-		//TRACE
-		P2PCORE.USERDATA.put_data(values, P2PCORE.DATALEN);
-		//TRACE
-		p2p_instruction kix(DATA,0);
-		kix.store_bytes(values, P2PCORE.DATALEN);
-		P2PCORE.connection->send_instruction(&kix);
-		//TRACE
-		if (P2PCORE.frameno++ >= P2PCORE.throughput) {
-			//TRACE
-			int TI = p2p_GetTime();
-			int TO = 0;
-			//TRACE
-			while (P2PCORE.PEERDATA.pos < P2PCORE.DATALEN && P2PCORE.status > 1){
-				if (P2PCORE.connection->has_data() || (k_socket::check_sockets(0,10) && P2PCORE.connection->has_data())){
-					if (ProcessGameStuff())
-						return -1;
-				}
-				else { /*else if (p2p_GetTime()-TI > P2PCORE.throughput * 17) p2p_retransmit();*/
-					if (p2p_GetTime() - TI > 20) {
-						TI = p2p_GetTime();
-						p2p_retransmit();
-						TO++;
-						if (TO == 320) {
-							p2p_core_debug("Data timeout. Dropping game");
-							p2p_drop_game();
-							return -1;
-						}
-					}
-				}
-			}
-			//TRACE
-			if (P2PCORE.frameno > P2PCORE.crframeno && p2p_chat_cache.length > 0){
-				p2p_chatstruct * cma = &p2p_chat_cache.items[0];
-				p2p_chat_callback(cma->local? P2PCORE.USERNAME:P2PCORE.PEERNAME, cma->msg);
-				p2p_chat_cache.removei(0);
-				
-				if (p2p_chat_cache.length > 0) {
-					P2PCORE.crframeno = p2p_chat_cache.items[0].crframeno;
-				} else 
-					P2PCORE.crframeno = 5 * P2PCORE.frameno;
-			}
-			//TRACE
-			if (P2PCORE.PEERDATA.pos >= P2PCORE.DATALEN) {
-				if (P2PCORE.HOST) {
-					P2PCORE.USERDATA.get_data((char*)values, P2PCORE.DATALEN);
-					P2PCORE.PEERDATA.get_data((((char*)values)+P2PCORE.DATALEN), P2PCORE.DATALEN);
-				} else {
-					P2PCORE.PEERDATA.get_data((char*)values, P2PCORE.DATALEN);
-					P2PCORE.USERDATA.get_data((((char*)values)+P2PCORE.DATALEN), P2PCORE.DATALEN);
-				}
-				return P2PCORE.DATALEN * 2;
-			}
-			//TRACE
-			return -1;
-			//other user's input
-		} else {
-			//TRACE
-			return 0;
-		}
-	} else {
-		n02_TRACE();//TRACE
-		//kprintf(__FILE__ ":%i", __LINE__);
-		//TRACE
-		sockaddr_in saddr;
-		//initialize cache
-		P2PCORE.USERDATA.reset();
-		P2PCORE.PEERDATA.reset();
-		//TRACE
-		p2p_chat_cache.clear();
-
-		P2PCORE.DATALEN = size;
-		
-		P2PCORE.status = 1;
-		//TRACE
-		if (!p2p_WaitForPeerToLoadOrDie() || !p2p_CalculatePingOrDie() || !p2p_SynChronizeClocksOrDie()) {
-			p2p_drop_game();
+	if (P.status < 3)
+	{
+		P.dataLen = size;
+		if (!LoadGame())
+		{
+			if (P.connected)
+				p2p_drop_game();
 			return -1;
 		}
-
-		P2PCORE.frameno = 0;
-		P2PCORE.crframeno = 0;
-		int start_time = 0;
-		//kprintf(__FILE__ ":%i, %i", __LINE__, p2p_GetTime());
-		
-		if (P2PCORE.HOST){
-			start_time = p2p_GetTime()+P2P_GAMESYNC_WAIT;
-			p2p_instruction ki(START, 0);
-			ki.store_int(start_time);
-			P2PCORE.connection->send_instruction(&ki);
-		} else {
-			const int deadline = p2p_GetTime() + 6000;
-			while (start_time == 0 && p2p_GetTime() < deadline){
-				if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())){
-					p2p_instruction ki;
-					if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
-						if (ki.inst.type == START){
-							start_time = ki.load_int();
-							//kprintf("Start time %i", start_time);
-						}
-					}
-				}
-			}
-		}
-		//TRACE
-		//kprintf(__FILE__ ":%i, %i", __LINE__, p2p_GetTime());
-		
-		P2PCORE.connection->default_ipm = (std::max)(2, (std::min)(P2PCORE.throughput + 1, 8));
-		p2p_core_debug("default ipm changed to %i", P2PCORE.connection->default_ipm);
-
-		int tl = start_time - p2p_GetTime();
-		if (start_time == 0 || tl > P2P_GAMESYNC_WAIT * 2) {
-			p2p_drop_game();
-			return -1;
-		}
-		tl = (std::max)(0, tl);
-		//kprintf("time left %i ms", tl);
-		//TRACE
-		k_socket::check_sockets(tl / 1000, tl % 1000);
-		//TRACE
-		return p2p_modify_play_values(values, size);
-		
 	}
+	const std::string mine((const char *)values, size);
+	P.userData.push_back(mine);
+	Queue(T_DATA, 0, mine);
+	if (P.frame++ < P.delay)
+	{
+		DeliverChats();
+		return 0;
+	}
+	const Clock::time_point start = Clock::now();
+	Clock::time_point lastResend = start;
+	while (P.peerData.empty())
+	{
+		if (P.status != 3 || !P.connected)
+			return -1;
+		Poll(5);
+		while (!P.inbox.empty() && P.status == 3)
+		{
+			const Instruction in = P.inbox.front();
+			P.inbox.pop_front();
+			if (in.type == T_DATA)
+				P.peerData.push_back(in.body);
+			else if (!Handle(in))
+				return -1;
+		}
+		if (Ms(lastResend) >= 20)
+		{
+			SendWindow();
+			lastResend = Clock::now();
+		}
+		if (Ms(start) >= kDataTimeoutMs)
+		{
+			p2p_core_debug("Data timeout. Dropping game");
+			p2p_drop_game();
+			return -1;
+		}
+	}
+	if (P.ackDue)
+		SendWindow();
+	std::string peer = P.peerData.front();
+	P.peerData.pop_front();
+	peer.resize(size, '\0');
+	const std::string own = P.userData.front();
+	P.userData.pop_front();
+	char *out = (char *)values;
+	const std::string &first = P.host ? own : peer, &second = P.host ? peer : own;
+	memcpy(out, first.data(), size);
+	memcpy(out + size, second.data(), size);
+	DeliverChats();
+	return size * 2;
 }
-
