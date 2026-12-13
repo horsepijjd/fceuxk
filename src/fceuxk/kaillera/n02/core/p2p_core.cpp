@@ -23,7 +23,8 @@
 //   6 DATA  one value of kailleraModifyPlayValues (each side's n-th DATA is its frame n)
 //   7 READY flags 1 ready, 0 not ready
 //   8 LOAD  both players are ready: each side sends it and calls gameCallback
-//   9 START after the pings: [frame delay u8][0][0]
+//   9 START after the pings: [frame delay u8][smoothing u8][0]; both sides play with the larger
+//           delay (the DLL logs "Local delay", "Received delay", "Final delay")
 //   10 DROP flags 1: the game ends
 // Host: player 1, guest: player 2; a returned tick is player 1's value then player 2's.
 
@@ -510,7 +511,7 @@ bool LoadGame(void)
 	Queue(T_START, 0, body);
 	if (!WaitFor([] { return P.peerStart >= 0; }, kGameWaitMs))
 		return false;
-	P.delay = (std::max)(own, (std::min)(60, P.peerStart));
+	P.delay = (std::max)(own, (std::min)(60, P.peerStart));   // n02 v0.18 "Final delay"
 	p2p_core_debug("ping %i ms, frame delay %i", P.ping, P.delay);
 	P.status = 3;
 	return true;
