@@ -1076,6 +1076,36 @@ static INT_PTR CALLBACK DirectoryProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM 
 }
 
 // ---- main window and main loop --------------------------------------------------------------------------
+bool FK_NetWinIsLink(const char *text)
+{
+	return IsJoinLink(text);
+}
+
+void FK_NetWinOpenLink(const char *link)
+{
+	std::string address, error;
+	Transport transport;
+	if (!ParseJoinLink(link ? link : "", address, transport, error))
+	{
+		MessageBoxW(hAppWnd, Wide(error).c_str(), L"Network Play", MB_OK | MB_ICONWARNING);
+		return;
+	}
+	ShowNetplayConsole();
+	if (!netwin)
+		return;
+	if (FK_NetActive())
+	{
+		SetStatus("Leave the current session before joining " + address + ".");
+		return;
+	}
+	CheckRadioButton(netwin, IDC_FKN_HOST, IDC_FKN_JOIN, IDC_FKN_JOIN);
+	SetText(netwin, IDC_FKN_ADDRESS, address);
+	Item(netwin, IDC_FKN_PROTOCOL, CB_SETCURSEL, transport == Transport::Udp ? 1 : 0, 0);
+	ShowDelay(netwin, fkNetGuestDelay);
+	UpdateNetwin();
+	SetStatus("Press Connect to join " + address + (transport == Transport::Udp ? " (UDP)." : " (TCP)."));
+}
+
 bool FK_NetWinDialogMessage(MSG *msg)
 {
 	HWND wins[4] = { netwin, securityWin, advancedWin, directoryWin };

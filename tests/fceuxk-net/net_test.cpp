@@ -11,6 +11,7 @@
 #include "fceuxk/net/socket.h"
 #include "fceuxk/net/tls.h"
 #include "fceuxk/net/udp.h"
+#include "fceuxk/version.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -395,6 +396,7 @@ public:
 	uint16_t Port() const { return port_; }
 	int LastCount() const { return lastCount_; }
 	int Probes() const { return probes_; }
+	int ForeignAnswers() const { return foreignAnswers_; }
 	std::string LastHost() { std::lock_guard<std::mutex> guard(lock_); return lastHost_; }
 
 private:
@@ -435,8 +437,7 @@ private:
 			start = end + 1;
 		}
 		const std::string& verb = fields[0];
-		if (verb == "LIST7" || verb == "LISTUDP") {
-			if (verb == "LIST7" && !tls_) { dir::WriteAll(*link, "ERR\n", 2000, NULL); return; }
+		if (verb == "FKLIST1" && fields.size() == 1) {
 			std::string rows;
 			{
 				std::lock_guard<std::mutex> guard(lock_);
@@ -445,53 +446,56 @@ private:
 			dir::WriteAll(*link, rows + "END\n", 2000, NULL);
 			return;
 		}
-		const bool udp = verb == "HOST7" || verb == "HOSTUDP";
-		const bool secureVerb = verb == "HOST6" || verb == "HOST7";
-		if (!(verb == "HOST4" || verb == "HOSTUDP" || secureVerb) || fields.size() != (secureVerb ? 8u : 5u) || secureVerb != tls_) {
+		// FKHOST1 port limit transport encryption force fingerprint version title nick (ZBattle II src/fceuxk.rs).
+		// A plain directory accepts neither an encryption level nor a fingerprint.
+		if (verb != "FKHOST1" || fields.size() != 10 || (fields[3] != "tcp" && fields[3] != "udp") ||
+		    (!tls_ && (fields[4] != "0" || fields[6] != "-")) || (fields[4] != "0" && fields[6].size() != 64)) {
 			dir::WriteAll(*link, "ERR\n", 2000, NULL);
 			return;
 		}
+		const bool udp = fields[3] == "udp";
 		const uint16_t gamePort = static_cast<uint16_t>(atoi(fields[1].c_str()));
 		const char proof[] = "00112233445566778899aabbccddeeff";
 		const char cookie[] = "ffeeddccbbaa99887766554433221100";
 		std::string verify = std::string("VERIFY\t") + proof + (udp ? std::string("\t") + cookie : std::string()) + "\n";
 		dir::WriteAll(*link, verify, 2000, NULL);
-		const std::string expected = std::string("VNPROOF\t") + proof + "\n";
+		const std::string expected = std::string("FKPROOF1\t") + proof + "\n";
 		bool verified = false;
 		sock::Address game = remote;
 		game.port = gamePort;
 		if (udp) {
 			std::string error;
 			const SocketHandle probe = sock::OpenUdp(0, true, error);
-			const std::string request = std::string("VNPROBE\t") + cookie + "\n";
-			for (int attempt = 0; attempt < 5 && !verified; ++attempt) {
-				sock::SendTo(probe, request.data(), request.size(), game);
+			// VirtuaNES-K's check first: an FCEUXK host must not answer it.
+			const std::string foreign = std::string("VNPROBE\t") + cookie + "\n";
+			const std::string request = std::string("FKPROBE1\t") + cookie + "\n";
+			for (int attempt = 0; attempt < 6 && !verified; ++attempt) {
+				const std::string& sent = attempt ? request : foreign;
+				sock::SendTo(probe, sent.data(), sent.size(), game);
 				sock::PollSet poll;
 				poll.Add(probe, true, false);
 				poll.Wait(250);
 				char reply[64];
 				sock::Address from;
 				const int size = sock::ReceiveFrom(probe, reply, sizeof(reply), from);
-				if (size > 0 && std::string(reply, static_cast<size_t>(size)) == expected) verified = true;
+				if (size > 0 && !attempt) ++foreignAnswers_;
+				if (size > 0 && attempt && std::string(reply, static_cast<size_t>(size)) == expected) verified = true;
 			}
 			sock::Close(probe);
 		} else {
 			const SocketHandle probe = sock::ConnectTcp(game);
 			TcpLink callback(probe, game, true);
 			std::string reply;
-			if (dir::WaitReady(callback, 2000, NULL) && dir::WriteAll(callback, "VNPROBE\n", 2000, NULL) &&
+			if (dir::WaitReady(callback, 2000, NULL) && dir::WriteAll(callback, "FKPROBE1\n", 2000, NULL) &&
 			    dir::ReadLine(callback, reply, 2000, NULL, 64))
 				verified = reply + "\n" == expected;
 		}
 		if (verified) ++probes_;
 		if (!verified) { dir::WriteAll(*link, "ERR_PORT\n", 2000, NULL); return; }
-		std::string title, nick;
-		util::Unhex(fields[3], title);
-		util::Unhex(fields[4], nick);
 		const std::string address = game.ToString();
-		std::string row = "GAME\t" + address + "\t1\t" + fields[2] + "\t" + fields[3] + "\t" + fields[4];
-		if (tls_) row += "\t" + fields[5] + "\t" + fields[6] + "\t" + fields[7];
-		row += udp ? "\tudp" : "\ttcp";
+		// GAME address players limit transport encryption force fingerprint version title nick
+		std::string row = "GAME\t" + address + "\t1";
+		for (size_t i = 2; i < fields.size(); ++i) row += "\t" + fields[i];
 		{
 			std::lock_guard<std::mutex> guard(lock_);
 			games_[address] = row;
@@ -523,6 +527,7 @@ private:
 	std::thread thread_;
 	std::atomic<bool> stop_;
 	std::atomic<int> lastCount_, probes_;
+	std::atomic<int> foreignAnswers_{0};
 	std::mutex lock_;
 	std::map<std::string, std::string> games_;
 	std::string lastHost_;
@@ -1034,7 +1039,18 @@ void TestDirectory(const std::string& certificatePem, const std::string& certifi
 		if (gamePort < 1024) Note("    note: game port %u below 1024\n", gamePort);
 		CHECK(WaitFor([&] { return lobby.host.session.GetLobby().directoryStatus == "Listed"; }, 10000), "status '%s'",
 		      lobby.host.session.GetLobby().directoryStatus.c_str());
-		CHECK(Contains(directory.LastHost(), "HOST6\t"), "verb: %s", directory.LastHost().c_str());
+		CHECK(Contains(directory.LastHost(), "FKHOST1\t") &&
+		      Contains(directory.LastHost(), "\ttcp\t1\t0\t" + lobby.host.session.GetLobby().hostFingerprint + "\t" FCEUXK_VERSION_STRING "\t"),
+		      "registration: %s", directory.LastHost().c_str());
+		{
+			// VirtuaNES-K's port check gets no proof from an FCEUXK host.
+			sock::Address game;
+			CHECK(sock::Resolve("127.0.0.1", gamePort, game), "resolve the game port");
+			TcpLink probe(sock::ConnectTcp(game), game, true);
+			std::string reply;
+			CHECK(dir::WaitReady(probe, 2000, NULL) && dir::WriteAll(probe, "VNPROBE\n", 2000, NULL) &&
+			      !dir::ReadLine(probe, reply, 1500, NULL, 64), "VNPROBE answered: %s", reply.c_str());
+		}
 		std::vector<ListedGame> games;
 		std::string error;
 		CHECK(ListGames(address, true, games, error, certificatePem), "list: %s", error.c_str());
@@ -1045,6 +1061,7 @@ void TestDirectory(const std::string& certificatePem, const std::string& certifi
 			      game.title.c_str(), game.nick.c_str(), game.players, game.maxPlayers);
 			CHECK(game.fingerprint == lobby.host.session.GetLobby().hostFingerprint, "fingerprint");
 			CHECK(game.encryption == Encryption::Data && !game.forced && game.transport == Transport::Tcp, "fields");
+			CHECK(game.version == FCEUXK_VERSION_STRING, "version '%s'", game.version.c_str());
 			Runner& guest = lobby.Add("lister");
 			guest.setup.address = game.address;
 			guest.setup.expectedFingerprint = game.fingerprint;
@@ -1080,7 +1097,9 @@ void TestDirectory(const std::string& certificatePem, const std::string& certifi
 		CHECK(lobby.host.Begin(), "host: %s", lobby.host.session.Error().c_str());
 		CHECK(WaitFor([&] { return lobby.host.session.GetLobby().directoryStatus == "Listed"; }, 10000), "status '%s'",
 		      lobby.host.session.GetLobby().directoryStatus.c_str());
-		CHECK(Contains(directory.LastHost(), "HOSTUDP\t"), "verb: %s", directory.LastHost().c_str());
+		CHECK(Contains(directory.LastHost(), "FKHOST1\t") && Contains(directory.LastHost(), "\tudp\t0\t0\t-\t"),
+		      "registration: %s", directory.LastHost().c_str());
+		CHECK(directory.ForeignAnswers() == 0, "the host answered VirtuaNES-K's UDP port check");
 		std::vector<ListedGame> games;
 		std::string error;
 		CHECK(ListGames(address, false, games, error) && games.size() == 1, "list: %s", error.c_str());
@@ -1095,6 +1114,34 @@ void TestDirectory(const std::string& certificatePem, const std::string& certifi
 		bad.setup.directory = address;
 		bad.setup.encryption.level = Encryption::All;
 		CHECK(!bad.Begin() && Contains(bad.session.Error(), "TLS directory"), "encrypted listing needs TLS: %s", bad.session.Error().c_str());
+	}
+	{
+		currentTest = "fceuxk:// join links";
+		Note("- %s\n", currentTest.c_str());
+		struct Case { const char* link; bool ok; const char* address; Transport transport; };
+		static const Case cases[] = {
+			{ "fceuxk://203.0.113.5:4046", true, "203.0.113.5:4046", Transport::Tcp },
+			{ "FCEUXK://play.example.org:4046/", true, "play.example.org:4046", Transport::Tcp },
+			{ "fceuxk://203.0.113.5:4046?transport=udp", true, "203.0.113.5:4046", Transport::Udp },
+			{ "fceuxk://203.0.113.5:4046/?transport=tcp", true, "203.0.113.5:4046", Transport::Tcp },
+			{ "fceuxk://[2001:db8::1]:4046", true, "[2001:db8::1]:4046", Transport::Tcp },
+			{ "fceuxk://203.0.113.5", false, "", Transport::Tcp },
+			{ "fceuxk://203.0.113.5:80", false, "", Transport::Tcp },
+			{ "fceuxk://203.0.113.5:70000", false, "", Transport::Tcp },
+			{ "fceuxk://203.0.113.5:4046?transport=sctp", false, "", Transport::Tcp },
+			{ "fceuxk://bad host:4046", false, "", Transport::Tcp },
+			{ "fceuxk://evil\"host:4046", false, "", Transport::Tcp },
+			{ "fceuxk://user@host:4046", false, "", Transport::Tcp },
+			{ "virtuanes://203.0.113.5:4046", false, "", Transport::Tcp },
+		};
+		for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+			std::string address, error;
+			Transport transport = Transport::Tcp;
+			const bool ok = ParseJoinLink(cases[i].link, address, transport, error);
+			CHECK(ok == cases[i].ok && (!ok || (address == cases[i].address && transport == cases[i].transport)) && (ok || !error.empty()),
+			      "%s -> %d '%s' %d (%s)", cases[i].link, ok, address.c_str(), static_cast<int>(transport), error.c_str());
+		}
+		CHECK(IsJoinLink("FceuXK://x") && !IsJoinLink("fceuxk:") && !IsJoinLink("C:\\roms\\game.nes") && !IsJoinLink(NULL), "IsJoinLink");
 	}
 }
 

@@ -119,6 +119,7 @@ foreach ($p in $Platform) {
 		$zipName = "fceuxk-$version-win64.zip"
 	}
 	$files += @{ Source = Join-Path $repo 'src\auxlib.lua'; Name = 'auxlib.lua' }
+	$files += @{ Source = Join-Path $repo 'scripts\register-links.ps1'; Name = 'register-links.ps1' }
 	foreach ($optional in 'fceux.chm', 'taseditor.chm') {
 		$path = Join-Path $output $optional
 		if (Test-Path $path) { $files += @{ Source = $path; Name = $optional } }

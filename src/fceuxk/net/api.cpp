@@ -6,6 +6,7 @@
 #include "netutil.h"
 #include "tls.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 namespace fceuxk {
@@ -71,6 +72,67 @@ int AutomaticDelay(int pingMs, bool pal) {
 	if (pingMs <= 1) return 0;
 	const int frames = (pingMs * (pal ? 50 : 60) + 999) / 1000 + 1;
 	return frames > kMaxDelay ? kMaxDelay : frames;
+}
+
+namespace {
+const char kLinkScheme[] = "fceuxk://";
+const size_t kLinkSchemeSize = sizeof(kLinkScheme) - 1;
+
+bool AsciiStartsWith(const char* text, const char* prefix, size_t size) {
+	for (size_t i = 0; i < size; ++i) {
+		char c = text[i];
+		if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+		if (c != prefix[i]) return false;
+	}
+	return true;
+}
+
+bool OnlyChars(const std::string& text, const char* allowed) {
+	return !text.empty() && text.find_first_not_of(allowed) == std::string::npos;
+}
+} // namespace
+
+bool IsJoinLink(const char* text) { return text && AsciiStartsWith(text, kLinkScheme, kLinkSchemeSize); }
+
+bool ParseJoinLink(const std::string& link, std::string& address, Transport& transport, std::string& error) {
+	address.clear();
+	transport = Transport::Tcp;
+	if (link.size() > 300 || !IsJoinLink(link.c_str())) {
+		error = "Use an FCEUXK link such as fceuxk://host:port.";
+		return false;
+	}
+	std::string endpoint = link.substr(kLinkSchemeSize);
+	const size_t query = endpoint.find('?');
+	if (query != std::string::npos) {
+		const std::string option = endpoint.substr(query + 1);
+		if (option == "transport=udp") transport = Transport::Udp;
+		else if (option != "transport=tcp") {
+			error = "The FCEUXK link has an unknown option. Only ?transport=udp and ?transport=tcp are supported.";
+			return false;
+		}
+		endpoint.erase(query);
+	}
+	if (!endpoint.empty() && endpoint[endpoint.size() - 1] == '/') endpoint.erase(endpoint.size() - 1);
+	const size_t colon = endpoint.rfind(':');
+	std::string host = colon == std::string::npos ? std::string() : endpoint.substr(0, colon);
+	const std::string port = colon == std::string::npos ? std::string() : endpoint.substr(colon + 1);
+	bool hostOk;
+	if (host.size() > 2 && host[0] == '[' && host[host.size() - 1] == ']')
+		hostOk = OnlyChars(host.substr(1, host.size() - 2), "0123456789abcdefABCDEF:.") && host.find(':') != std::string::npos;
+	else
+		hostOk = host.size() <= 253 && OnlyChars(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-");
+	if (!hostOk || port.size() > 5 || !OnlyChars(port, "0123456789")) {
+		error = "Use an FCEUXK link with a host and port, such as fceuxk://host:port.";
+		return false;
+	}
+	const long number = strtol(port.c_str(), NULL, 10);
+	if (number < 1024 || number > 65535) {
+		error = "Use an FCEUXK link with a port between 1024 and 65535.";
+		return false;
+	}
+	address = endpoint;
+	error.clear();
+	return true;
 }
 
 } // namespace net

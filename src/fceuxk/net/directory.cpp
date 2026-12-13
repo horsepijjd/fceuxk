@@ -5,6 +5,7 @@
 #include "directory.h"
 #include "tls.h"
 #include "udp.h"
+#include "../version.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -172,24 +173,22 @@ void Listing::Run() {
 	if (title.empty()) title = "FCEUXK game";
 	std::string nick = util::CleanText(params_.nick, kNickLimit);
 	if (nick.empty()) nick = "Player";
-	char fields[64];
-	snprintf(fields, sizeof(fields), "%s\t%u\t%d\t", params_.udp ? (secure ? "HOST7" : "HOSTUDP") : (secure ? "HOST6" : "HOST4"),
-	         params_.port, params_.maxPlayers);
-	std::string command = fields + util::Hex(title.data(), title.size()) + "\t" + util::Hex(nick.data(), nick.size());
-	if (secure) {
-		command += '\t';
-		command += static_cast<char>('0' + static_cast<int>(params_.level));
-		command += params_.force ? "\t1\t" : "\t0\t";
-		command += params_.fingerprint;
-	}
+	// A plain directory accepts no fingerprint: it could not vouch for it.
+	const std::string fingerprint = secure && IsHex(params_.fingerprint, 64) ? Lower(params_.fingerprint) : std::string("-");
+	char fields[96];
+	snprintf(fields, sizeof(fields), "FKHOST1\t%u\t%d\t%s\t%d\t%d\t", params_.port, params_.maxPlayers, params_.udp ? "udp" : "tcp",
+	         static_cast<int>(params_.level), params_.force ? 1 : 0);
+	const std::string command = fields + fingerprint + "\t" FCEUXK_VERSION_STRING "\t" + util::Hex(title.data(), title.size()) + "\t" +
+		util::Hex(nick.data(), nick.size());
 	std::string reply;
 	if (!WriteAll(*link, command + "\n", 5000, &cancel_) || !ReadLine(*link, reply, 10000, &cancel_)) {
-		SetStatus(cancel_ ? "Closed" : "The directory did not answer the listing request.");
+		SetStatus(cancel_ ? "Closed" : "The directory did not answer the listing request. FCEUXK games need ZBattle II 0.2.0 or newer.");
 		return;
 	}
 	if (reply.compare(0, 7, "VERIFY\t")) {
-		SetStatus(reply == "ERR_VERSION" ? "The directory does not support this listing version." :
-		          "The directory refused the listing (" + util::CleanText(reply, 40) + "). Game ports below 1024 cannot be listed.");
+		SetStatus(reply == "ERR_VERSION" ? "The directory does not support this FCEUXK listing version." :
+		          "The directory refused the listing (" + util::CleanText(reply, 40) + "). It needs ZBattle II 0.2.0 or newer with "
+		          "FCEUXK listings enabled, and game ports below 1024 cannot be listed.");
 		return;
 	}
 	const std::string proof = reply.substr(7, 32);
@@ -197,8 +196,8 @@ void Listing::Run() {
 		SetStatus("The directory sent an invalid port check.");
 		return;
 	}
-	const std::string answer = "VNPROOF\t" + proof + "\n";
-	if (params_.udp && params_.udpEndpoint) params_.udpEndpoint->SetProbeAnswer("VNPROBE\t" + reply.substr(40) + "\n", answer);
+	const std::string answer = std::string(kProofWord) + "\t" + proof + "\n";
+	if (params_.udp && params_.udpEndpoint) params_.udpEndpoint->SetProbeAnswer(std::string(kProbeWord) + "\t" + reply.substr(40) + "\n", answer);
 	else {
 		std::lock_guard<std::mutex> lock(lock_);
 		tcpProof_ = answer;
@@ -250,70 +249,51 @@ bool ListGames(const std::string& directory, bool tls, std::vector<ListedGame>& 
                const std::string& trustPem) {
 	games.clear();
 	error.clear();
-	// Newest verb first, then the older ones VirtuaNES-K falls back to.
-	static const char* const secureVerbs[] = { "LIST7\n", "LIST6\n", "LIST4\n" };
-	static const char* const plainVerbs[] = { "LISTUDP\n", "LIST3\n", "LIST2\n" };
-	const char* const* verbs = tls ? secureVerbs : plainVerbs;
-	std::unique_ptr<Link> link;
+	std::unique_ptr<Link> link = dir::Connect(directory, tls, trustPem, error, NULL);
+	if (!link) return false;
 	std::string line;
-	int level = 0;
-	for (; level < 3; ++level) {
-		link = dir::Connect(directory, tls, trustPem, error, NULL);
-		if (!link) return false;
-		if (!dir::WriteAll(*link, verbs[level], 5000, NULL) || !dir::ReadLine(*link, line, 5000, NULL)) {
-			error = "The directory did not answer.";
-			return false;
-		}
-		if (line != "ERR") break;
-	}
-	if (level == 3) {
-		error = "The directory does not support waiting-game lists.";
+	if (!dir::WriteAll(*link, "FKLIST1\n", 5000, NULL) || !dir::ReadLine(*link, line, 5000, NULL)) {
+		error = "The directory did not answer. FCEUXK waiting games need ZBattle II 0.2.0 or newer.";
 		return false;
 	}
-	const bool hasTransport = level == 0;
-	const bool roster = tls || level < 2;
-	const bool hasFingerprints = tls && level < 2;
+	if (line == "ERR" || line == "ERR_VERSION") {
+		error = "The directory does not list FCEUXK games. It needs ZBattle II 0.2.0 or newer with FCEUXK listings enabled.";
+		return false;
+	}
 	for (;;) {
 		if (line == "END") return true;
 		if (games.size() == 100) break;
+		// GAME address players limit transport encryption force fingerprint version title nick
 		const std::vector<std::string> fields = dir::Split(line);
-		const size_t capacity = roster ? 3 : 2;
-		if (fields.size() != capacity + (hasFingerprints ? 6 : tls ? 4 : 3) + (hasTransport ? 1 : 0) ||
-		    fields[0] != "GAME" || fields[1].empty() || fields[1].size() > 64) break;
+		if (fields.size() != 11 || fields[0] != "GAME" || fields[1].empty() || fields[1].size() > 64) break;
 		ListedGame game;
-		game.transport = Transport::Tcp;
-		if (hasTransport) {
-			if (fields.back() == "udp") game.transport = Transport::Udp;
-			else if (fields.back() != "tcp") break;
+		const std::string& current = fields[2];
+		const std::string& limit = fields[3];
+		if (limit.size() != 1 || limit[0] < '2' || limit[0] > '4' || current.size() != 1 || current[0] < '1' || current[0] > limit[0])
+			break;
+		if (fields[4] == "udp") game.transport = Transport::Udp;
+		else if (fields[4] != "tcp") break;
+		const std::string& mode = fields[5];
+		if (mode.size() != 1 || mode[0] < '0' || mode[0] > '2') break;
+		game.encryption = static_cast<Encryption>(mode[0] - '0');
+		if (fields[6] != "0" && fields[6] != "1") break;
+		game.forced = fields[6] == "1";
+		const std::string& hash = fields[7];
+		if (hash != "-") {
+			if (!dir::IsHex(hash, 64)) break;
+			// A plain connection cannot vouch for a fingerprint.
+			if (tls) game.fingerprint = dir::Lower(hash);
 		}
-		bool valid = true;
-		if (tls) {
-			const std::string& mode = fields[capacity + 3];
-			if (mode.size() != 1 || mode[0] < '0' || mode[0] > '2') break;
-			game.encryption = static_cast<Encryption>(mode[0] - '0');
-			if (hasFingerprints) {
-				const std::string& flag = fields[capacity + 4];
-				if (flag != "0" && flag != "1") break;
-				game.forced = flag == "1";
-				const std::string& hash = fields[capacity + 5];
-				if (hash != "-") {
-					if (!dir::IsHex(hash, 64)) break;
-					game.fingerprint = dir::Lower(hash);
-				}
-			}
-			// Encrypted listings without a fingerprint come from an older handshake.
-			valid = !(game.fingerprint.empty() && game.encryption != Encryption::None);
-		}
-		const std::string& limit = fields[capacity];
-		const std::string current = roster ? fields[2] : "?";
-		if (limit.size() != 1 || limit[0] < '2' || limit[0] > '4' ||
-		    (current != "?" && (current.size() != 1 || current[0] < '1' || current[0] > limit[0]))) break;
+		const std::string& version = fields[8];
+		if (version.empty() || version.size() > 16) break;
 		std::string title, nick;
-		if (!util::Unhex(fields[capacity + 1], title) || !util::Unhex(fields[capacity + 2], nick)) break;
-		if (valid) {
+		if (!util::Unhex(fields[9], title) || !util::Unhex(fields[10], nick)) break;
+		// An encrypted game is joinable from a listing only with the fingerprint to pin.
+		if (game.encryption == Encryption::None || !game.fingerprint.empty()) {
 			game.address = fields[1];
+			game.players = current[0] - '0';
 			game.maxPlayers = limit[0] - '0';
-			game.players = current == "?" ? 0 : current[0] - '0';
+			game.version = util::CleanText(version, 16);
 			game.title = util::CleanText(title, kTitleLimit);
 			game.nick = util::CleanText(nick, kNickLimit);
 			games.push_back(game);

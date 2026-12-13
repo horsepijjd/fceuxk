@@ -8,6 +8,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QThread>
+#include <QTimer>
 
 #include "Qt/FkNetplay.h"
 #include "Qt/FkNetplayDialog.h"
@@ -96,6 +97,7 @@ FkQtNetOptions::FkQtNetOptions()
 namespace
 {
 FkQtNetOptions options;   // GUI thread
+std::string startupLink;  // GUI thread: an fceuxk:// link from the command line
 
 std::atomic<bool> netActive(false);
 std::atomic<bool> endRequested(false);
@@ -340,6 +342,20 @@ void FkQtNetInit(consoleWin_t *win)
 		act->setEnabled(true);
 	}
 	FkQtNetUiTestInit(win);
+	if (!startupLink.empty())
+	{
+		const std::string link = startupLink;
+		startupLink.clear();
+		QTimer::singleShot(0, win, [win, link] { FkQtOpenNetplayLink(win, link); });
+	}
+}
+
+bool FkQtNetSetStartupLink(const char *argument)
+{
+	if (!IsJoinLink(argument))
+		return false;
+	startupLink = argument;
+	return true;
 }
 
 void FkQtNetEmuPoll(void)

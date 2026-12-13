@@ -1272,7 +1272,11 @@ int  fceuWrapperInit( int argc, char *argv[] )
 	}
 
 	// Rom Load
-	if (romIndex >= 0)
+	if (romIndex >= 0 && FkQtNetSetStartupLink(argv[romIndex]))
+	{
+		// FCEUXK: an fceuxk:// join link opens Network Play once the main window exists.
+	}
+	else if (romIndex >= 0)
 	{
 		QFileInfo fi( argv[romIndex] );
 

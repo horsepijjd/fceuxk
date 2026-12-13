@@ -1410,7 +1410,15 @@ LRESULT FAR PASCAL AppWndProc(HWND hWnd,UINT msg,WPARAM wParam,LPARAM lParam)
 	    switch ( pcData->dwData )
 		{ 
 	    case 1: //cData.dwData = 1; (can use for other types as well)
-			if (!ALoad((LPSTR) ( (DATA *) (pcData->lpData) )-> strFilePath))
+			if (pcData->cbData >= sizeof(DATA) && FK_NetWinIsLink(((DATA *)(pcData->lpData))->strFilePath))
+			{
+				// FCEUXK: an fceuxk:// link opened while this instance runs
+				char link[sizeof(((DATA *)0)->strFilePath)];
+				memcpy(link, ((DATA *)(pcData->lpData))->strFilePath, sizeof(link));
+				link[sizeof(link) - 1] = 0;
+				FK_NetWinOpenLink(link);
+			}
+			else if (!ALoad((LPSTR) ( (DATA *) (pcData->lpData) )-> strFilePath))
 				MessageBox(hWnd,"File from second instance failed to open", "Failed to open file", MB_OK);
 			break;
 		}

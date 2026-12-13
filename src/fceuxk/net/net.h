@@ -287,9 +287,11 @@ struct ListedGame {
 	bool forced;
 	std::string fingerprint; // host certificate SHA-256 (TLS listings only); use as Setup::expectedFingerprint
 	Transport transport;
+	std::string version;     // the host's FCEUXK version, e.g. "0.1"
 };
 
-// Lists waiting games. directory: "host" or "host:port" (default 7846, or 7847 with tls).
+// Lists waiting FCEUXK games (ZBattle II 0.2.0 or newer). directory: "host" or "host:port"
+// (default 7846, or 7847 with tls). Plain lists contain unencrypted games only.
 // TLS verifies the directory certificate against the system roots (plus trustPem when given).
 // Blocks for up to a few seconds.
 bool ListGames(const std::string& directory, bool tls, std::vector<ListedGame>& games, std::string& error,
@@ -304,6 +306,13 @@ bool EncryptionAvailable();
 
 // Frames of input delay for a round-trip time, as VirtuaNES-K's Auto delay.
 int AutomaticDelay(int pingMs, bool pal);
+
+// ZBattle II join links: "fceuxk://host:port", optionally followed by "/" and "?transport=udp"
+// (or "?transport=tcp"). host is a DNS name, an IPv4 address or a bracketed IPv6 address, and
+// the port is 1024 to 65535. IsJoinLink checks the scheme only (any case). ParseJoinLink returns
+// the "host:port" address and the transport, or false with a message for the user.
+bool IsJoinLink(const char* text);
+bool ParseJoinLink(const std::string& link, std::string& address, Transport& transport, std::string& error);
 
 } // namespace net
 } // namespace fceuxk

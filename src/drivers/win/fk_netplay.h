@@ -30,6 +30,13 @@ void FK_NetWinStalled(void);
 // ID_FK_DISCONNECT while native netplay is active (false otherwise, so Kaillera can take it).
 bool FK_NetWinCommand(HWND hWnd, WORD id);
 
+// main.cpp and window.cpp (WM_COPYDATA from a second instance): an fceuxk:// link given as the
+// file argument (net::IsJoinLink). Opens Network Play in Join mode with the link's address and
+// transport filled in; the user presses Connect. A malformed link shows a message.
+void FK_NetWinOpenLink(const char *link);
+// True when text is an fceuxk:// link rather than a file name.
+bool FK_NetWinIsLink(const char *text);
+
 // True while a netplay game forces "Run in background" on (the user's setting is off).
 // fk_core.cpp saves the user's value to fceux.cfg instead.
 bool FK_NetWinForcedBackgroundRun(void);

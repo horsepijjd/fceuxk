@@ -2,10 +2,12 @@
 // Copyright (C) 2026 the FCEUXK authors. GPL-2.0-or-later (see COPYING); GPL-3.0-or-later when
 // linked with wolfSSL. Ported from VirtuaNES-K's KNet.cpp (Register, KListGames) by the same author.
 //
-// Protocol (ZBattle II src/virtuanes.rs): one text line per command over TCP 7846 or TLS 7847.
-// HOST4/HOSTUDP (plain) and HOST6/HOST7 (TLS) publish a game, the directory answers VERIFY and
-// checks the game port with VNPROBE/VNPROOF over the game's transport, then OK. PING and
-// COUNT keep the listing alive. LIST7/LISTUDP (with older fallbacks) list waiting games.
+// Protocol (ZBattle II 0.2.0, src/fceuxk.rs): one text line per command over TCP 7846 or TLS 7847.
+// FKHOST1 publishes a game (port, player limit, tcp/udp, encryption level, force flag, certificate
+// fingerprint or "-", FCEUXK version, hex title, hex nickname); the directory answers VERIFY and
+// checks the game port with FKPROBE1/FKPROOF1 over the game's transport, then OK. PING and
+// COUNT keep the listing alive. FKLIST1 lists waiting FCEUXK games. VirtuaNES-K's verbs and its
+// VNPROBE check are not used, so the two emulators never see or claim each other's games.
 
 #ifndef FCEUXK_NET_DIRECTORY_H
 #define FCEUXK_NET_DIRECTORY_H
@@ -27,6 +29,11 @@ class UdpEndpoint;
 
 namespace dir {
 
+// Port-check words: the directory sends "FKPROBE1\n" on a TCP connection to the game port, or
+// "FKPROBE1\t<cookie>\n" in a UDP datagram, and the host answers "FKPROOF1\t<proof>\n".
+const char kProbeWord[] = "FKPROBE1";
+const char kProofWord[] = "FKPROOF1";
+enum { kTcpProbeSize = 9, kUdpProbeSize = 42 };
 // Blocking helpers that pump a link until a condition holds. cancel may be null.
 bool WaitReady(Link& link, unsigned timeoutMs, const std::atomic<bool>* cancel);
 bool WriteAll(Link& link, const std::string& text, unsigned timeoutMs, const std::atomic<bool>* cancel);
@@ -61,7 +68,7 @@ public:
 	void SetPlayers(int players) { players_ = players; }
 	std::string Status() const;
 	bool Running() const { return thread_.joinable(); }
-	// The reply to a TCP "VNPROBE\n" on the game port while a check is pending, else empty.
+	// The reply to a TCP "FKPROBE1\n" on the game port while a check is pending, else empty.
 	std::string TcpProof() const;
 
 private:
