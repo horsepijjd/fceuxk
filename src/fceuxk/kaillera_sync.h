@@ -32,6 +32,14 @@
 //   first transfer (30 + 30 in win32/kaillera.cpp); FKK3 uses the warm-up below instead.
 // - EmuLinker-K starts the game with a few ticks of zeros for every player (6 on loopback, 12 at
 //   +100 ms); n02 v0.18 hides them inside its 60-call window, the native core returns them.
+// - Snes9x++ 0.1d (tests/fceuxk/realdll/run_snes9xpp_speed.ps1, same x64 DLL, EmuLinker-K and
+//   relay, two players): it also calls back-to-back during transfers and makes the same number
+//   of calls per second as FCEUXK at +50/100/150 ms (95/78/72 calls/s LAN, 226/175/118 Bad), but
+//   carries 4 bytes per call (opcode + 4 data bytes) against FCEUXK's 5, so FCEUXK moves about
+//   25% more bytes per second. With connection type 6 the server never returns its size value
+//   (call 61), so Snes9x++ skips its startup SRAM transfer. Without added latency the calls are
+//   limited by the processes themselves: refreshing the window title on every percent made
+//   FCEUXK's Win32 transfers take up to twice as long, so it is refreshed every 200 ms.
 //
 // Wire protocol "FKK3"
 // --------------------
