@@ -227,6 +227,7 @@ class  consoleWin_t : public QMainWindow
 		QMenu *debugMenu;
 		QMenu *movieMenu;
 		QMenu *netPlayMenu;
+		QMenu *fkNetplayMenu;   // FCEUXK Netplay menu (drivers/Qt/FkCore.cpp)
 		QMenu *helpMenu;
 		QMenu *recentRomMenu;
 		

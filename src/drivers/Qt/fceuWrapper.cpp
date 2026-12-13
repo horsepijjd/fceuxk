@@ -51,7 +51,10 @@
 #include "Qt/sdl-video.h"
 #include "Qt/nes_shm.h"
 #include "Qt/unix-netplay.h"
+#ifdef __FCEU_QNETWORK_ENABLE__
 #include "Qt/NetPlay.h"
+#endif
+#include "Qt/FkCore.h"
 #include "Qt/AviRecord.h"
 #include "Qt/HexEditor.h"
 #include "Qt/CheatsConf.h"
@@ -390,6 +393,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 	std::string fullpath;
 	int gg_enabled = 0, autoLoadDebug = 1, autoOpenDebugger = 0, autoInputPreset = 0;
 
+#ifdef __FCEU_QNETWORK_ENABLE__
 	// Check if this application instance has joined a net play session, 
 	// NetPlay clients can only load ROMs retrieved from the host server.
 	// However, clients can request that a host load their ROM for all players.
@@ -400,6 +404,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 		netPlayClient->requestRomLoad( path );
 		return 0;
 	}
+#endif
 
 	if (isloaded){
 		CloseGame();
@@ -1223,6 +1228,9 @@ int  fceuWrapperInit( int argc, char *argv[] )
 	// load the hotkeys from the config life
 	setHotKeys();
 
+	// FCEUXK: options from fceux.cfg, ROM catalog, self-test request
+	FkQtAfterConfigLoad( g_config );
+
 	// Initialize the State Recorder
 	{
 		bool srEnable = false;
@@ -1755,8 +1763,12 @@ bool fceuWrapperIsLocked(void)
 
 int  fceuWrapperUpdate( void )
 {
+#ifdef __FCEU_QNETWORK_ENABLE__
 	// For netplay, set pause if we do not have input ready for all players
 	const bool netPlayPaused = NetPlayActive() && !NetPlayWaitForInput(100lu);
+#else
+	const bool netPlayPaused = false;   // FCEUXK: the stock Qt NetPlay is not built
+#endif
  
 	bool lock_acq = false;
 	do

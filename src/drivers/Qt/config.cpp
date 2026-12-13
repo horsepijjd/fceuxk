@@ -49,7 +49,11 @@
 #include "Qt/sdl-video.h"
 #include "Qt/AviRecord.h"
 #include "Qt/unix-netplay.h"
+#ifdef __FCEU_QNETWORK_ENABLE__
 #include "Qt/NetPlay.h"
+#endif
+#include "Qt/FkCore.h"
+#include "../../fceuxk/session.h"
 #include "Qt/ConsoleViewerInterface.h"
 #include "Qt/TasEditor/taseditor_config.h"
 
@@ -364,6 +368,9 @@ int getHotKeyConfig( int i, const char **nameOut, const char **keySeqOut, const 
 		break;
 		case HK_GAMEPAD_MENU:
 			name = "GamePadMenu"; keySeq = ""; title = "Open Gamepad Menu";
+		break;
+		case HK_FK_CHAT:
+			name = "FkChat"; keySeq = "T"; title = "Chat (type a message)"; group = "Netplay";
 		break;
 		default:
 		case HK_MAX:
@@ -779,7 +786,11 @@ InitConfig()
 	config->addOption('u', "user", "SDL.NetworkUsername", userName.toLocal8Bit().constData());
 	config->addOption('w', "pass", "SDL.NetworkPassword", "");
 	config->addOption('k', "netkey", "SDL.NetworkGameKey", "");
+#ifdef __FCEU_QNETWORK_ENABLE__
 	config->addOption("port", "SDL.NetworkPort", NetPlayServer::DefaultPort);
+#else
+	config->addOption("port", "SDL.NetworkPort", 4046);   // stock Qt NetPlay default port
+#endif
 	config->addOption("players", "SDL.NetworkPlayers", 1);
 	config->addOption("SDL.NetPlayHostAllowClientRomLoadReq", 0);
 	config->addOption("SDL.NetPlayHostAllowClientStateLoadReq", 0);
@@ -1298,6 +1309,9 @@ InitConfig()
 	config->addOption("SDL.Zapper.0.DeviceType", "Mouse");
 	config->addOption("SDL.Zapper.0.DeviceNum", 0);
 
+	// FCEUXK options (SDL.Fk*)
+	FkQtAddConfigOptions(config);
+
 	return config;
 }
 
@@ -1328,11 +1342,16 @@ UpdateEMUCore(Config *config)
 		LoadCPalette(cpalette);
 	}
 
-	config->getOption("SDL.NewPPU", &newppu);
-	config->getOption("SDL.OverClockEnable"     , &overclock_enabled      );
-	config->getOption("SDL.PostRenderScanlines" , &postrenderscanlines    );
-	config->getOption("SDL.VBlankScanlines"     , &vblankscanlines        );
-	config->getOption("SDL.Skip7bitOverClocking", &skip_7bit_overclocking );
+	// FCEUXK: during an online session these come from player 1 (FK_SettingsApply) and must not change.
+	const bool fkSessionSettings = FK_SettingsLocked();
+	if ( !fkSessionSettings )
+	{
+		config->getOption("SDL.NewPPU", &newppu);
+		config->getOption("SDL.OverClockEnable"     , &overclock_enabled      );
+		config->getOption("SDL.PostRenderScanlines" , &postrenderscanlines    );
+		config->getOption("SDL.VBlankScanlines"     , &vblankscanlines        );
+		config->getOption("SDL.Skip7bitOverClocking", &skip_7bit_overclocking );
+	}
 	config->getOption("SDL.ShowGuiMessages"     , &vidGuiMsgEna           );
 	config->getOption("SDL.FrameAdvanceDelay"   , &frameAdvance_Delay     );
 
@@ -1344,16 +1363,22 @@ UpdateEMUCore(Config *config)
 	{
 		region = fceuWrapperRegionForGame();
 	}
-	FCEUI_SetRegion(region);
+	if ( !fkSessionSettings )
+	{
+		FCEUI_SetRegion(region);
 
-	config->getOption("SDL.GameGenie", &flag);
-	FCEUI_SetGameGenie(flag ? 1 : 0);
+		config->getOption("SDL.GameGenie", &flag);
+		FCEUI_SetGameGenie(flag ? 1 : 0);
+	}
 
 	config->getOption("SDL.Sound.LowPass", &flag);
 	FCEUI_SetLowPass(flag ? 1 : 0);
 
-	config->getOption("SDL.DisableSpriteLimit", &flag);
-	FCEUI_DisableSpriteLimitation(flag ? 1 : 0);
+	if ( !fkSessionSettings )
+	{
+		config->getOption("SDL.DisableSpriteLimit", &flag);
+		FCEUI_DisableSpriteLimitation(flag ? 1 : 0);
+	}
 
 	config->getOption("SDL.ScanLineStartNTSC", &startNTSC);
 	config->getOption("SDL.ScanLineEndNTSC", &endNTSC);

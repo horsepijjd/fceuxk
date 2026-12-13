@@ -26,6 +26,7 @@ private:
     int _load(void);
     int _loadFile(const char* fname);
     int _parseArgs(int, char **);
+    int _saveFile(void);
 
 public:
     const static int STRING   = 1;
@@ -101,6 +102,12 @@ public:
      * configuration file.
      */
     int save();
+
+    /**
+     * FCEUXK: functions called at the start and end of every save() (NULL = none), so a driver
+     * can store derived values and keep online-session values out of the file.
+     */
+    static void setSaveHooks(void (*before)(Config *), void (*after)(Config *));
 };
 
 #endif // !__CONFIGSYS_H
