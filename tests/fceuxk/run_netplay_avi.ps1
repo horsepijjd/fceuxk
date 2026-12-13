@@ -5,7 +5,7 @@ AVI recording during rollback netplay (Win32): both peers of a rollback game rec
 re-runs frames silently; the recordings must hold exactly the presented frames.
 
 .DESCRIPTION
-Each peer accepts the video codec dialog with its default (uncompressed). After the game the
+Each peer accepts the video codec dialog with its default codec. After the game the
 AVI is checked with tests/fceuxk-avi/fk_avi_check.exe (built here if missing) and compared with
 the self-test's count of presented frames and their sound samples (AUDIO line):
 video frames (packets and dwLength) = presented frames, audio dwLength = presented samples,
