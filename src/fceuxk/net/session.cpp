@@ -2091,6 +2091,8 @@ void Session::Impl::GuestStep(uint64_t now) {
 			}
 			GuestMessage(packet, round == 1, now);
 			if (round == 0 && !hostCtl.Open()) break;
+			// Messages after TransportReady (the game start) wait until the game connection is paired.
+			if (round == 0 && pairWanted && pairReady) break;
 		}
 	}
 	if (Ending()) return;

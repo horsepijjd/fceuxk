@@ -3,13 +3,7 @@
 //
 // Runs hosts, guests and spectators in one process over 127.0.0.1 with a fake deterministic
 // emulator and checks that every peer computes the same frames. Not part of the emulator build;
-// see build.ps1 in this directory.
-
-#include <wolfssl/options.h>
-#include <wolfssl/ssl.h>
-#include <wolfssl/wolfcrypt/asn_public.h>
-#include <wolfssl/wolfcrypt/ecc.h>
-#include <wolfssl/wolfcrypt/random.h>
+// see build.ps1 (Windows) and build.sh (Linux, macOS) in this directory.
 
 #include "fceuxk/net/net.h"
 #include "fceuxk/net/rollback.h"
@@ -29,6 +23,13 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+// After the system headers: wolfSSL's generated options.h undefines _GNU_SOURCE, which libstdc++ needs.
+#include <wolfssl/options.h>
+#include <wolfssl/ssl.h>
+#include <wolfssl/wolfcrypt/asn_public.h>
+#include <wolfssl/wolfcrypt/ecc.h>
+#include <wolfssl/wolfcrypt/random.h>
 
 using namespace fceuxk::net;
 

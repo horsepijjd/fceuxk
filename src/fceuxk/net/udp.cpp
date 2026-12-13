@@ -277,7 +277,7 @@ bool UdpEndpoint::PumpConnection(UdpConnection& c, uint64_t now) {
 	}
 	while (c.sendUsed < c.sendStream.size() && (c.outgoing.empty() || c.sendNext - c.outgoing.begin()->first < kWindow)) {
 		const size_t left = c.sendStream.size() - c.sendUsed;
-		const size_t count = left < kPayload ? left : kPayload;
+		const size_t count = left < static_cast<size_t>(kPayload) ? left : static_cast<size_t>(kPayload);
 		UdpConnection::Segment& segment = c.outgoing[c.sendNext++];
 		segment.first = now;
 		segment.bytes.assign(c.sendStream.begin() + static_cast<std::ptrdiff_t>(c.sendUsed),
