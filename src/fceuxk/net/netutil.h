@@ -53,7 +53,7 @@ private:
 uint32_t Load32(const uint8_t* data);
 void Store32(uint8_t* data, uint32_t value);
 
-void Sha256(const void* data, size_t size, uint8_t digest[32]);
+void Sha256Digest(const void* data, size_t size, uint8_t digest[32]);
 std::string Hex(const void* data, size_t size);
 bool Unhex(const std::string& text, std::string& out);
 

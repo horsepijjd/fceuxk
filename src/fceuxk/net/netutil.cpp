@@ -150,7 +150,7 @@ void Sha256Block(uint32_t state[8], const uint8_t* block) {
 }
 } // namespace
 
-void Sha256(const void* data, size_t size, uint8_t digest[32]) {
+void Sha256Digest(const void* data, size_t size, uint8_t digest[32]) {
 	uint32_t state[8];
 	memcpy(state, kSha256Init, sizeof(state));
 	const uint8_t* bytes = static_cast<const uint8_t*>(data);
