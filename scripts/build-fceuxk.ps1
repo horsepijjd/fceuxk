@@ -81,6 +81,7 @@ foreach ($p in $Platform) {
 
 if ($NoPackage) { return }
 
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $output = Join-Path $repo 'output'
@@ -132,7 +133,18 @@ foreach ($p in $Platform) {
 	}
 	$zip = Join-Path $OutputDirectory $zipName
 	if (Test-Path $zip) { Remove-Item -Force $zip }
-	[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+	# Entry names use "/" so every unzip tool keeps the folders (Windows PowerShell 5.1's
+	# CreateFromDirectory writes "\").
+	$archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+	try {
+		$root = (Resolve-Path -LiteralPath $stage).Path.TrimEnd('\') + '\'
+		foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+			$entry = $file.FullName.Substring($root.Length).Replace('\', '/')
+			$null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, [IO.Compression.CompressionLevel]::Optimal)
+		}
+	} finally {
+		$archive.Dispose()
+	}
 	Remove-Item -Recurse -Force $stage
 	Write-Host "Wrote $zip"
 }
