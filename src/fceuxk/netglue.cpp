@@ -559,6 +559,13 @@ void BeginGame()
 		return Fail(g.controller.Error());
 	FK_AutoMovieStart();
 	g.stage = kRunning;
+	if (TestActive())
+	{
+		const LobbyInfo lobby = g.session->GetLobby();
+		for (size_t i = 0; i < lobby.connections.size(); i++)
+			TestLog("GAMECONNECTION %s %s %s\n", lobby.connections[i].label.c_str(), lobby.connections[i].transport.c_str(),
+				lobby.connections[i].security.c_str());
+	}
 	if (info.spectator)
 		FK_ChatSystem("Netplay: spectating.");
 	else
@@ -576,8 +583,6 @@ void HandleEvent(const Event &e)
 	{
 	case EventType::LobbyChanged:
 		Notify(FK_NET_EVENT_LOBBY, std::string());
-		if (TestActive())
-			TestOnLobby(g.session->GetLobby());
 		break;
 	case EventType::LobbyChat:
 		if (GameInfo)
@@ -928,6 +933,26 @@ FK_NetStats FK_NetGetStats(void)
 	return s;
 }
 
+// The library reports lobby changes through GetLobby(); compare a summary a few times a second.
+static std::string LobbySignature(const LobbyInfo &l)
+{
+	char head[200];
+	snprintf(head, sizeof(head), "%d %d %d %d %d %d %d %d %d %d %d|", (int)l.phase, l.selfSlot, l.players, l.spectators, l.canStart ? 1 : 0,
+		l.starting ? 1 : 0, (int)l.encryption, l.encryptionReady ? 1 : 0, l.separateDelay ? 1 : 0, l.forcedByPeer ? 1 : 0, (int)l.port);
+	std::string s = head;
+	for (int i = 0; i < kMaxPlayers; i++)
+	{
+		char slot[64];
+		snprintf(slot, sizeof(slot), "%d %d %d %d %d ", l.slots[i].present ? 1 : 0, l.slots[i].pingMs, l.slots[i].delayChoice,
+			l.slots[i].delay, l.slots[i].needsRom ? 1 : 0);
+		s += slot + l.slots[i].nick + "|";
+	}
+	s += l.hostFingerprint + "|" + l.pendingFingerprint + "|" + l.directoryStatus + "|" + l.error;
+	for (size_t i = 0; i < l.connections.size(); i++)
+		s += "|" + l.connections[i].label + l.connections[i].security;
+	return s;
+}
+
 void FK_NetPoll(void)
 {
 	TestOnPoll();
@@ -936,6 +961,21 @@ void FK_NetPoll(void)
 	Event e;
 	for (int i = 0; i < 64 && g.session && g.session->PollEvent(e); i++)
 		HandleEvent(e);
+	if (!g.session || g.stage == kRunning)
+		return;
+	static std::chrono::steady_clock::time_point next;
+	static std::string last;
+	const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+	if (now < next)
+		return;
+	next = now + std::chrono::milliseconds(100);
+	const LobbyInfo lobby = g.session->GetLobby();
+	const std::string sig = LobbySignature(lobby);
+	if (sig == last)
+		return;
+	last = sig;
+	Notify(FK_NET_EVENT_LOBBY, std::string());
+	TestOnLobby(lobby);
 }
 
 bool FK_NetEmulate(uint8_t **gfx, int32_t **sound, int32_t *soundSize, int skip)
@@ -1133,6 +1173,14 @@ void TestOnLobby(const LobbyInfo &lobby)
 {
 	if (!t.active || !t.begun || t.startSent || !g.options.host)
 		return;
+	static std::string last;
+	char state[160];
+	snprintf(state, sizeof(state), "players=%d spectators=%d canStart=%d phase=%d", lobby.players, lobby.spectators, lobby.canStart ? 1 : 0, (int)lobby.phase);
+	if (last != state)
+	{
+		last = state;
+		TestLog("LOBBYSTATE %s\n", state);
+	}
 	if (lobby.players >= t.wantPlayers && lobby.spectators >= t.wantSpectators && lobby.canStart)
 	{
 		std::string error;
