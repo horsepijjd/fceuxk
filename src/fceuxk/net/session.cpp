@@ -168,6 +168,10 @@ struct Session::Impl {
 	}
 
 	// ---- configuration and threading ----
+	~Impl() {
+		listing.Stop();
+		sock::Close(tcpListener);
+	}
 	Setup setup;
 	std::atomic<bool> cancel;
 	sock::WakeSignal wake;
@@ -583,7 +587,7 @@ void Session::Impl::Sniff(Peer& peer, uint64_t now) {
 		return;
 	}
 	if (have < kPreambleSize) {
-		if (now - peer.since > 8000) ClosePeer(peer, now);
+		if (util::Elapsed(now, peer.since) > 8000) ClosePeer(peer, now);
 		return;
 	}
 	if (memcmp(bytes, kMagic, 8)) {
@@ -601,7 +605,7 @@ void Session::Impl::Sniff(Peer& peer, uint64_t now) {
 	const uint8_t want = bytes[9];
 	if (want == kPurposeGame) {
 		if (have < kPreambleSize + kTokenSize) {
-			if (now - peer.since > 8000) ClosePeer(peer, now);
+			if (util::Elapsed(now, peer.since) > 8000) ClosePeer(peer, now);
 			return;
 		}
 		link.Read(bytes, kPreambleSize + kTokenSize);
@@ -861,7 +865,7 @@ void Session::Impl::HostMessage(Peer& peer, const Packet& packet, uint64_t now) 
 		const uint32_t token = in.Get32();
 		if (!in.AtEnd()) break;
 		if (token == peer.pingToken && peer.pingSent) {
-			peer.pingMs = static_cast<int>(now - peer.pingSent);
+			peer.pingMs = static_cast<int>(util::Elapsed(now, peer.pingSent));
 			peer.pingSent = 0;
 			lobbyDirty = true;
 		}
@@ -927,7 +931,7 @@ void Session::Impl::ServicePeer(Peer& peer, uint64_t now) {
 		if (tls.Ready()) {
 			peer.stage = Peer::Policy;
 			peer.since = now;
-		} else if (tls.Broken() || now - peer.since > kSetupTimeout) {
+		} else if (tls.Broken() || util::Elapsed(now, peer.since) > kSetupTimeout) {
 			ClosePeer(peer, now);
 			return;
 		}
@@ -957,9 +961,9 @@ void Session::Impl::ServicePeer(Peer& peer, uint64_t now) {
 		}
 	}
 	const uint64_t limit = peer.stage == Peer::RomChoice ? kRomChoiceTimeout : kSetupTimeout;
-	if (peer.stage < Peer::Lobby && now - peer.since > limit) { ClosePeer(peer, now); return; }
-	if (peer.stage == Peer::Pairing && now - peer.since > kSetupTimeout) { Drop(peer, "the game connection did not open", now); return; }
-	if (peer.Admitted() && now - peer.lastHeard > kLiveTimeout) { Drop(peer, "timed out", now); return; }
+	if (peer.stage < Peer::Lobby && util::Elapsed(now, peer.since) > limit) { ClosePeer(peer, now); return; }
+	if (peer.stage == Peer::Pairing && util::Elapsed(now, peer.since) > kSetupTimeout) { Drop(peer, "the game connection did not open", now); return; }
+	if (peer.Admitted() && util::Elapsed(now, peer.lastHeard) > kLiveTimeout) { Drop(peer, "timed out", now); return; }
 	if (peer.stage == Peer::Running && peer.spectator && peer.control.Pending() + peer.game.Pending() > kSpectatorBacklog) {
 		Drop(peer, "too slow", now);
 		return;
@@ -967,12 +971,12 @@ void Session::Impl::ServicePeer(Peer& peer, uint64_t now) {
 }
 
 void Session::Impl::HostPings(uint64_t now) {
-	if (now - lastPing < kPingInterval) return;
+	if (util::Elapsed(now, lastPing) < kPingInterval) return;
 	lastPing = now;
 	for (size_t i = 0; i < peers.size(); ++i) {
 		Peer& peer = *peers[i];
 		if (!peer.Admitted() || !peer.control.Open()) continue;
-		if (peer.pingSent && now - peer.pingSent < 5000) continue;
+		if (peer.pingSent && util::Elapsed(now, peer.pingSent) < 5000) continue;
 		peer.pingToken = pingCounter++;
 		peer.pingSent = now;
 		Bytes body;
@@ -1128,7 +1132,7 @@ void Session::Impl::ServeJoins(uint64_t now) {
 	}
 	if (frame == kNoFrame) return;
 	if (!provided) {
-		if (joinRequested && now - joinRequested > kJoinTimeout) {
+		if (joinRequested && util::Elapsed(now, joinRequested) > kJoinTimeout) {
 			for (size_t i = 0; i < peers.size(); ++i)
 				if (peers[i]->stage == Peer::Joining) Drop(*peers[i], "the host did not provide a state", now);
 			std::lock_guard<std::mutex> guard(lock);
@@ -1382,10 +1386,10 @@ void Session::Impl::HostLoop() {
 			Confirm();
 		}
 		HostPings(tick);
-		if (lobbyDirty || tick - lastLobbySent >= 1000) {
+		if (lobbyDirty || util::Elapsed(tick, lastLobbySent) >= 1000) {
 			for (size_t i = 0; i < peers.size(); ++i)
 				if (peers[i]->Admitted() && peers[i]->stage != Peer::Running) SendLobby(*peers[i]);
-				else if (peers[i]->stage == Peer::Running && tick - lastLobbySent >= 1000) SendLobby(*peers[i]);
+				else if (peers[i]->stage == Peer::Running && util::Elapsed(tick, lastLobbySent) >= 1000) SendLobby(*peers[i]);
 			lastLobbySent = tick;
 			listing.SetPlayers(PlayerCount());
 			lobbyDirty = false;
@@ -1404,7 +1408,7 @@ void Session::Impl::HostLoop() {
 				lobbyDirty = true;
 			} else {
 				// The guest closes the retired TLS lobby link once it switched to the plaintext one.
-				if (peer.retired.Open() && (peer.retired.Broken() || tick - peer.since > 30000)) peer.retired.Reset();
+				if (peer.retired.Open() && (peer.retired.Broken() || util::Elapsed(tick, peer.since) > 30000)) peer.retired.Reset();
 				++i;
 			}
 		}
@@ -1424,7 +1428,7 @@ void Session::Impl::HostShutdown() {
 	for (size_t i = 0; i < peers.size(); ++i)
 		if (peers[i]->control.Open() && peers[i]->stage != Peer::Closing && peers[i]->Admitted()) Send(*peers[i]->control.link, kEnd, bye);
 	const uint64_t started = util::NowMs();
-	while (util::NowMs() - started < 400) {
+	while (util::Elapsed(util::NowMs(), started) < 400) {
 		const uint64_t now = util::NowMs();
 		bool busy = false;
 		for (size_t i = 0; i < peers.size(); ++i) {
@@ -1510,7 +1514,7 @@ void Session::Impl::GuestPreamble(uint64_t now) {
 			Fail(have ? "The host at " + hostAddress.ToString() + " is not running FCEUXK netplay." :
 			     link.Error().empty() ? "Could not connect to " + hostAddress.ToString() + "." : link.Error() +
 			     (setup.transport == Transport::Udp ? " Check that the host uses UDP and forwards its UDP port." : ""));
-		} else if (now - stageSince > 10000) {
+		} else if (util::Elapsed(now, stageSince) > 10000) {
 			Fail(link.Ready() ? "The host at " + hostAddress.ToString() + " did not answer. It may not be running FCEUXK netplay." :
 			     "Could not connect to " + hostAddress.ToString() + ".");
 		}
@@ -1563,7 +1567,7 @@ void Session::Impl::GuestPreamble(uint64_t now) {
 void Session::Impl::GuestTls(uint64_t now) {
 	TlsLink& tls = static_cast<TlsLink&>(*hostCtl.link);
 	if (!tls.Ready()) {
-		if (tls.Broken() || now - stageSince > kSetupTimeout) {
+		if (tls.Broken() || util::Elapsed(now, stageSince) > kSetupTimeout) {
 			const std::string reason = tls.Error();
 			Fail("Could not establish an encrypted connection with the host. " +
 			     (reason.empty() ? std::string("The TLS handshake timed out.") : reason));
@@ -1634,7 +1638,7 @@ void Session::Impl::GuestPairing(uint64_t now) {
 				return;
 			}
 			pairReplied = true;
-		} else if (hostGame.Broken() || now - stageSince > kSetupTimeout) {
+		} else if (hostGame.Broken() || util::Elapsed(now, stageSince) > kSetupTimeout) {
 			Fail("Could not open the game connection to the host.");
 			return;
 		}
@@ -2095,11 +2099,11 @@ void Session::Impl::GuestStep(uint64_t now) {
 		Fail(reason.empty() ? "The connection to the host closed." : reason);
 		return;
 	}
-	if (stage < GJoin && now - stageSince > kSetupTimeout) {
+	if (stage < GJoin && util::Elapsed(now, stageSince) > kSetupTimeout) {
 		Fail("The host did not answer the encryption negotiation.");
 		return;
 	}
-	if (stage >= GJoin && now - lastHeard > kLiveTimeout) Fail("The host stopped responding.");
+	if (stage >= GJoin && util::Elapsed(now, lastHeard) > kLiveTimeout) Fail("The host stopped responding.");
 }
 
 void Session::Impl::GuestLoop() {
@@ -2118,7 +2122,7 @@ void Session::Impl::GuestLoop() {
 		GuestStep(now);
 		hostCtl.Flush(now);
 		hostGame.Flush(now);
-		if (now - lastPublish >= 50) {
+		if (util::Elapsed(now, lastPublish) >= 50) {
 			PublishGuest();
 			lastPublish = now;
 		}
@@ -2127,7 +2131,7 @@ void Session::Impl::GuestLoop() {
 	if (hostCtl.Open() && !hostCtl.Broken()) {
 		Send(*hostCtl.link, kEnd, ShortText("left"));
 		const uint64_t started = util::NowMs();
-		while (util::NowMs() - started < 300 && hostCtl.Pending() > 0 && !hostCtl.Broken()) {
+		while (util::Elapsed(util::NowMs(), started) < 300 && hostCtl.Pending() > 0 && !hostCtl.Broken()) {
 			const uint64_t now = util::NowMs();
 			hostCtl.Pump(now);
 			hostCtl.Flush(now);
@@ -2139,12 +2143,8 @@ void Session::Impl::GuestLoop() {
 }
 
 void Session::Impl::Run() {
-	if (setup.host ? HostOpen() : GuestOpen()) {
-		if (setup.host) {
-			PublishHost();
-			HostLoop();
-		} else GuestLoop();
-	}
+	if (setup.host) HostLoop();
+	else if (GuestOpen()) GuestLoop();
 	{
 		std::lock_guard<std::mutex> guard(lock);
 		if (phase != Phase::Ended) {
@@ -2201,6 +2201,12 @@ bool Session::Begin(const Setup& request) {
 	s.lobby.phase = s.phase;
 	s.lobby.host = setup.host;
 	s.lobby.selfSlot = setup.host ? 0 : -1;
+	// The host's certificate and listener are set up here so their errors reach the caller.
+	if (setup.host && !s.HostOpen()) {
+		s.finished = true;
+		return false;
+	}
+	if (setup.host) s.PublishHost();
 	try {
 		s.worker = std::thread(&Impl::Run, &s);
 	} catch (...) {

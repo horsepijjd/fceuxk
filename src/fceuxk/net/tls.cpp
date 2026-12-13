@@ -63,6 +63,71 @@ TlsIdentity::~TlsIdentity() {
 
 #ifdef FCEUXK_HAVE_WOLFSSL
 
+#ifdef _WIN32
+// wolfSSL's IP address name check calls InetPtonA, which the Windows SDK only declares (as a macro
+// for inet_pton) for Vista and newer. FCEUXK targets Windows XP, so it provides the function.
+extern "C" int InetPtonA(int family, const char* text, void* out) {
+	if (!text || !out) return -1;
+	if (family == AF_INET) {
+		uint8_t bytes[4];
+		int part = 0;
+		for (const char* p = text;; ++p) {
+			if (*p < '0' || *p > '9') return 0;
+			unsigned value = 0;
+			int digits = 0;
+			while (*p >= '0' && *p <= '9') {
+				value = value * 10 + static_cast<unsigned>(*p++ - '0');
+				if (++digits > 3 || value > 255) return 0;
+			}
+			bytes[part++] = static_cast<uint8_t>(value);
+			if (part == 4) {
+				if (*p) return 0;
+				break;
+			}
+			if (*p != '.') return 0;
+		}
+		memcpy(out, bytes, 4);
+		return 1;
+	}
+	if (family == AF_INET6) {
+		uint16_t words[8];
+		int count = 0, gap = -1;
+		const char* p = text;
+		if (p[0] == ':' && p[1] == ':') { gap = 0; p += 2; }
+		while (*p) {
+			unsigned value = 0;
+			int digits = 0;
+			for (; *p && *p != ':'; ++p, ++digits) {
+				const char c = *p;
+				const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+				if (digit < 0 || digits >= 4) return 0;
+				value = value * 16 + static_cast<unsigned>(digit);
+			}
+			if (!digits || count == 8) return 0;
+			words[count++] = static_cast<uint16_t>(value);
+			if (!*p) break;
+			++p;
+			if (*p == ':') {
+				if (gap >= 0) return 0;
+				gap = count;
+				++p;
+			} else if (!*p) return 0;
+		}
+		if (gap < 0 ? count != 8 : count > 7) return 0;
+		uint8_t* bytes = static_cast<uint8_t*>(out);
+		memset(bytes, 0, 16);
+		const int tail = gap < 0 ? 0 : count - gap;
+		for (int i = 0; i < count; ++i) {
+			const int index = gap >= 0 && i >= gap ? 8 - tail + (i - gap) : i;
+			bytes[index * 2] = static_cast<uint8_t>(words[i] >> 8);
+			bytes[index * 2 + 1] = static_cast<uint8_t>(words[i]);
+		}
+		return 1;
+	}
+	return -1;
+}
+#endif
+
 bool TlsAvailable() {
 	static const bool ready = wolfSSL_Init() == WOLFSSL_SUCCESS;
 	return ready;
@@ -315,7 +380,7 @@ private:
 			if (inner_->Broken()) {
 				failed_ = true;
 				error_ = inner_->Error().empty() ? "The peer closed the connection during the TLS handshake." : inner_->Error();
-			} else if (now - started_ > kHandshakeTimeout) {
+			} else if (util::Elapsed(now, started_) > kHandshakeTimeout) {
 				failed_ = true;
 				error_ = "The TLS handshake with " + Remote() + " timed out.";
 			}

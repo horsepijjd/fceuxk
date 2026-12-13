@@ -25,10 +25,10 @@ bool PumpUntil(Link& link, unsigned timeoutMs, const std::atomic<bool>* cancel, 
 		const uint64_t now = util::NowMs();
 		link.Pump(now);
 		if (done()) return true;
-		if (link.Broken() || Cancelled(cancel) || now - started >= timeoutMs) return false;
+		if (link.Broken() || Cancelled(cancel) || util::Elapsed(now, started) >= timeoutMs) return false;
 		sock::PollSet poll;
 		link.AddToPoll(poll);
-		const uint64_t left = timeoutMs - (now - started);
+		const uint64_t left = timeoutMs - util::Elapsed(now, started);
 		poll.Wait(static_cast<int>(left < 50 ? left : 50));
 	}
 }
@@ -223,7 +223,7 @@ void Listing::Run() {
 	while (!cancel_) {
 		const int players = players_;
 		const uint64_t now = util::NowMs();
-		if (players != published || now - last >= 5000) {
+		if (players != published || util::Elapsed(now, last) >= 5000) {
 			char line[24] = "PING\n";
 			if (players != published) snprintf(line, sizeof(line), "COUNT\t%d\n", players);
 			if (!WriteAll(*link, line, 5000, &cancel_) || !ReadLine(*link, reply, 5000, &cancel_) || reply != "OK") {

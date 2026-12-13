@@ -83,7 +83,7 @@ $script = Join-Path $work 'build.cmd'
     "`"$cmake`" --build `"$work`" --target wolfssl || exit /b 1"
 ) | Set-Content -LiteralPath $script -Encoding ASCII
 
-& cmd.exe /d /c "`"$script`""
+& cmd.exe /d /c "`"$script`" 2>&1"
 if ($LASTEXITCODE -ne 0) { throw "wolfSSL build failed ($Platform $Configuration)." }
 
 $library = Get-ChildItem -LiteralPath $work -Recurse -Filter 'wolfssl.lib' | Select-Object -First 1

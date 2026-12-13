@@ -57,8 +57,8 @@ public:
 			Deliver(&c.received[0], c.received.size());
 			c.received.clear();
 		}
-		if (PendingOutput()) {
-			util::PutBytes(c.sendStream, &output_[outputUsed_], PendingOutput());
+		if (Link::PendingOutput()) {
+			util::PutBytes(c.sendStream, &output_[outputUsed_], Link::PendingOutput());
 			outputUsed_ = output_.size();
 			CompactOutput();
 		}
@@ -229,7 +229,7 @@ void UdpEndpoint::Receive(const uint8_t* packet, size_t size, const sock::Addres
 	} else if (c.open && type == Ack) {
 		std::map<uint32_t, UdpConnection::Segment>::iterator sent = c.outgoing.find(sequence);
 		if (sent != c.outgoing.end()) {
-			if (sent->second.attempts == 1) c.roundTrip = (7 * c.roundTrip + (now - sent->second.first)) / 8;
+			if (sent->second.attempts == 1) c.roundTrip = (7 * c.roundTrip + (util::Elapsed(now, sent->second.first))) / 8;
 			c.outgoing.erase(sent);
 		}
 	} else if (c.open && type == Data) {
@@ -248,16 +248,16 @@ bool UdpEndpoint::PumpConnection(UdpConnection& c, uint64_t now) {
 		return false;
 	}
 	if (c.broken) return true; // Kept until the link lets go of it.
-	if (now - c.lastSeen >= kIdleTimeout) {
+	if (util::Elapsed(now, c.lastSeen) >= kIdleTimeout) {
 		c.broken = true;
 		c.error = "The UDP connection to " + c.address.ToString() + " timed out.";
 		return true;
 	}
 	if (!c.open) {
-		if (now - c.created >= kOpenTimeout) {
+		if (util::Elapsed(now, c.created) >= kOpenTimeout) {
 			c.broken = true;
 			c.error = "No FCEUXK UDP reply from " + c.address.ToString() + ".";
-		} else if (now - c.lastSent >= 150) {
+		} else if (util::Elapsed(now, c.lastSent) >= 150) {
 			SendControl(c, Open, 0);
 			c.lastSent = now;
 		}
@@ -293,7 +293,7 @@ bool UdpEndpoint::PumpConnection(UdpConnection& c, uint64_t now) {
 	}
 	for (std::map<uint32_t, UdpConnection::Segment>::iterator it = c.outgoing.begin(); it != c.outgoing.end(); ++it) {
 		UdpConnection::Segment& segment = it->second;
-		if (now - segment.first >= kSegmentTimeout) {
+		if (util::Elapsed(now, segment.first) >= kSegmentTimeout) {
 			c.broken = true;
 			c.error = "The UDP connection to " + c.address.ToString() + " stopped responding.";
 			return true;
@@ -302,13 +302,13 @@ bool UdpEndpoint::PumpConnection(UdpConnection& c, uint64_t now) {
 		const unsigned shift = segment.attempts > 4 ? 3 : segment.attempts ? segment.attempts - 1 : 0;
 		uint64_t delay = base << shift;
 		if (delay > 500) delay = 500;
-		if (!segment.attempts || now - segment.sent >= delay) {
+		if (!segment.attempts || util::Elapsed(now, segment.sent) >= delay) {
 			SendControl(c, Data, it->first, &segment.bytes[0], segment.bytes.size());
 			segment.sent = c.lastSent = now;
 			++segment.attempts;
 		}
 	}
-	if (now - c.lastSent >= 1000) {
+	if (util::Elapsed(now, c.lastSent) >= 1000) {
 		SendControl(c, KeepAlive, 0);
 		c.lastSent = now;
 	}

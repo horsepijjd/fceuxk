@@ -19,6 +19,8 @@ namespace util {
 
 // Milliseconds from a monotonic clock.
 uint64_t NowMs();
+// Milliseconds from then to now, 0 when then is later (a timestamp taken after now was read).
+inline uint64_t Elapsed(uint64_t now, uint64_t then) { return now > then ? now - then : 0; }
 void SleepMs(unsigned ms);
 
 void Put8(Bytes& out, uint8_t value);

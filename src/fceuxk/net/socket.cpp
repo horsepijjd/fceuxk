@@ -474,7 +474,7 @@ void TcpLink::Pump(uint64_t now) {
 	if (broken_) return;
 	if (connecting_) {
 		const int result = sock::ConnectResult(socket_);
-		if (result < 0 || (result == 0 && now - started_ > 10000)) {
+		if (result < 0 || (result == 0 && util::Elapsed(now, started_) > 10000)) {
 			broken_ = true;
 			error_ = "Could not connect to " + remote_.ToString() + ".";
 			return;
