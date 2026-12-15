@@ -1,13 +1,8 @@
 name: Win64 Qt
 
+# FCEUXK: Windows releases use the Win32 GUI; the Qt build on Windows is neither tested nor released,
+# so this workflow only runs on request.
 on:
-  push:
-    branches:
-      - master
-    tags:
-      - 'fceux-*.*.*'
-      - '*.*.*'
-  pull_request:
   workflow_dispatch:
     inputs:
       release_tag:

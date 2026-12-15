@@ -20,6 +20,8 @@ jobs:
       release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Determine build type
         id: version
